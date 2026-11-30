@@ -1,9 +1,13 @@
 package aks
 
 import (
+	"encoding/base64"
+	"sync"
 	"testing"
 
 	containerservice "github.com/pulumi/pulumi-azure-native-sdk/containerservice/v3"
+	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	mc "github.com/redhat-developer/mapt/pkg/manager/context"
 )
 
@@ -194,6 +198,89 @@ func TestValidate(t *testing.T) {
 			}
 			if !tc.wantErr && err != nil {
 				t.Errorf("validate() returned unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+type noopMocks struct{}
+
+func (noopMocks) NewResource(args pulumi.MockResourceArgs) (string, resource.PropertyMap, error) {
+	return args.Name + "_id", args.Inputs, nil
+}
+
+func (noopMocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, error) {
+	return resource.PropertyMap{}, nil
+}
+
+func adminCredentials(kubeconfigs ...string) containerservice.ListManagedClusterAdminCredentialsResult {
+	result := containerservice.ListManagedClusterAdminCredentialsResult{}
+	for _, kubeconfig := range kubeconfigs {
+		result.Kubeconfigs = append(result.Kubeconfigs, containerservice.CredentialResultResponse{
+			Name:  "clusterAdmin",
+			Value: kubeconfig,
+		})
+	}
+	return result
+}
+
+// The kubeconfig is exported as a secret, and pulumi.ToSecret panics when the
+// output holds a pulumi.String instead of a string.
+func TestKubeconfigAsSecret(t *testing.T) {
+	want := "apiVersion: v1\nkind: Config\n"
+	var got string
+	var secret bool
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		encoded := base64.StdEncoding.EncodeToString([]byte(want))
+		credentials := pulumi.ToOutput(adminCredentials(encoded)).(containerservice.ListManagedClusterAdminCredentialsResultOutput)
+		kc := pulumi.ToSecret(kubeconfig(credentials)).(pulumi.StringOutput)
+		ctx.Export("kubeconfig", kc)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		kc.ApplyT(func(value string) string {
+			got = value
+			wg.Done()
+			return value
+		})
+		wg.Wait()
+		secret = pulumi.IsSecret(kc)
+		return nil
+	}, pulumi.WithMocks("project", "stack", noopMocks{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("kubeconfig = %q, want %q", got, want)
+	}
+	if !secret {
+		t.Error("kubeconfig is not marked as secret")
+	}
+}
+
+func TestDecodeKubeconfig(t *testing.T) {
+	want := "apiVersion: v1\nkind: Config\n"
+	got, err := decodeKubeconfig(adminCredentials(base64.StdEncoding.EncodeToString([]byte(want))))
+	if err != nil {
+		t.Fatalf("decodeKubeconfig() returned unexpected error: %v", err)
+	}
+	if got != want {
+		t.Errorf("decodeKubeconfig() = %q, want %q", got, want)
+	}
+}
+
+func TestDecodeKubeconfigErrors(t *testing.T) {
+	cases := []struct {
+		name        string
+		credentials containerservice.ListManagedClusterAdminCredentialsResult
+	}{
+		{"no kubeconfig", adminCredentials()},
+		{"invalid base64", adminCredentials("not base64!")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeKubeconfig(tc.credentials); err == nil {
+				t.Error("decodeKubeconfig() returned nil error, want an error")
 			}
 		})
 	}

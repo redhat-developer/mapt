@@ -256,14 +256,27 @@ func (r *aksRequest) deployer(ctx *pulumi.Context) error {
 	if err != nil {
 		return err
 	}
-	kubeconfig := adminCredentials.ApplyT(
-		func(adminCredentials containerservice.ListManagedClusterAdminCredentialsResult) (pulumi.String, error) {
-			value, _ := base64.StdEncoding.DecodeString(adminCredentials.Kubeconfigs[0].Value)
-			return pulumi.String(value), nil
-		}).(pulumi.StringOutput)
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputKubeconfig), pulumi.ToSecret(kubeconfig))
+	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputKubeconfig),
+		pulumi.ToSecret(kubeconfig(adminCredentials)))
 	return nil
 
+}
+
+// kubeconfig decodes the kubeconfig from the admin credentials of the cluster.
+// The applier returns a string, as pulumi.ToSecret panics on a pulumi.String.
+func kubeconfig(adminCredentials containerservice.ListManagedClusterAdminCredentialsResultOutput) pulumi.StringOutput {
+	return adminCredentials.ApplyT(decodeKubeconfig).(pulumi.StringOutput)
+}
+
+func decodeKubeconfig(adminCredentials containerservice.ListManagedClusterAdminCredentialsResult) (string, error) {
+	if len(adminCredentials.Kubeconfigs) == 0 {
+		return "", fmt.Errorf("the admin credentials of the cluster contain no kubeconfig")
+	}
+	value, err := base64.StdEncoding.DecodeString(adminCredentials.Kubeconfigs[0].Value)
+	if err != nil {
+		return "", fmt.Errorf("decode the admin kubeconfig: %w", err)
+	}
+	return string(value), nil
 }
 
 // agentPool holds the node pool configuration which does not depend on the
