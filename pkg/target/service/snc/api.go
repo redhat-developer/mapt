@@ -2,6 +2,7 @@ package snc
 
 import (
 	"fmt"
+	"strings"
 
 	cr "github.com/redhat-developer/mapt/pkg/provider/api/compute-request"
 	spotTypes "github.com/redhat-developer/mapt/pkg/provider/api/spot"
@@ -15,6 +16,11 @@ var (
 
 	// DefaultDNSSuffix is used when no custom suffix is set on SNCArgs.
 	DefaultDNSSuffix = "nip.io"
+
+	// minDNSSuffixVersion is the first OpenShift version whose SNC bundle
+	// reads /opt/crc/dns-suffix (crc-org/snc#1266, merged on master and
+	// backported to the release-4.22 and release-5.0 bundle branches).
+	minDNSSuffixVersion = "v4.22"
 
 	OutputHost           = "aosHost"
 	OutputUsername       = "aosUsername"
@@ -44,6 +50,30 @@ func CommandCaServiceRan(version string) string {
 // DNSSuffixOrDefault returns dnsSuffix when set, DefaultDNSSuffix otherwise.
 func DNSSuffixOrDefault(dnsSuffix string) string {
 	return util.If(dnsSuffix != "", dnsSuffix, DefaultDNSSuffix)
+}
+
+// ValidateDNSSuffix checks that dnsSuffix, when set, is a bare DNS suffix
+// and that the requested OpenShift version runs a bundle which reads
+// /opt/crc/dns-suffix (crc-org/snc#1266). An empty version means the latest
+// available bundle, which always includes the change.
+func ValidateDNSSuffix(version, dnsSuffix string) error {
+	if dnsSuffix == "" {
+		return nil
+	}
+	if strings.ContainsAny(dnsSuffix, " \t\n/") || strings.HasPrefix(dnsSuffix, ".") {
+		return fmt.Errorf("invalid dns suffix %q: expected a bare suffix like sslip.io", dnsSuffix)
+	}
+	if version == "" {
+		return nil
+	}
+	v := "v" + strings.TrimPrefix(version, "v")
+	if !semver.IsValid(v) {
+		return fmt.Errorf("cannot check the dns suffix support against version %q: not a semantic version", version)
+	}
+	if semver.Compare(v, minDNSSuffixVersion) < 0 {
+		return fmt.Errorf("the dns suffix requires OpenShift >= 4.22 or 5.x: the bundle for %s does not read /opt/crc/dns-suffix (crc-org/snc#1266) and the cluster endpoints would stay on %s", version, DefaultDNSSuffix)
+	}
+	return nil
 }
 
 // ConsoleURL returns the URL of the OpenShift console for the cluster

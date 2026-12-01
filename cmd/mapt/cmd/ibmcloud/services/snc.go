@@ -33,7 +33,7 @@ const (
 	catalogSourceDesc   = "override the OLM catalog source with a custom index image (--catalog-source serverless-operator=quay.io/my-org/my-index:latest)"
 
 	dnsSuffix     = "dns-suffix"
-	dnsSuffixDesc = "DNS suffix used for the cluster endpoints instead of the nip.io default (e.g. sslip.io or a domain you control). The cluster IP is embedded in the hostname (api.<IP>.<suffix>), so the suffix must resolve wildcards of the instance floating IP. It requires an SNC bundle including crc-org/snc#1266"
+	dnsSuffixDesc = "DNS suffix used for the cluster endpoints instead of the nip.io default (e.g. sslip.io or a domain you control). The cluster IP is embedded in the hostname (api.<IP>.<suffix>), so the suffix must resolve wildcards of the instance floating IP. Requires OpenShift >= 4.22 or 5.x (bundle support from crc-org/snc#1266)"
 )
 
 func GetOpenshiftSNCCmd() *cobra.Command {

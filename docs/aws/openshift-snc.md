@@ -74,9 +74,10 @@ reported console URL follow the same suffix.
 > - The suffix must be able to resolve the cluster hostnames: it is used as
 >   `api.<IP>.<suffix>` and `*.apps.<IP>.<suffix>`, where `<IP>` is the
 >   instance public IP.
-> - This requires an SNC bundle including
->   [crc-org/snc#1266](https://github.com/crc-org/snc/pull/1266); older
->   bundles ignore the setting and keep using `nip.io`.
+> - This requires OpenShift >= 4.22 or 5.x: the bundle must include
+>   [crc-org/snc#1266](https://github.com/crc-org/snc/pull/1266) (backported
+>   to the 4.22 and 5.0 bundle branches). Older bundles ignore the setting
+>   and keep using `nip.io`, so `mapt` rejects the flag for them.
 
 ## Profiles
 

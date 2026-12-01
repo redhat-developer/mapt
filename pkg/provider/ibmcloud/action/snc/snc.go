@@ -81,6 +81,9 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 	if err := profile.ValidateOperatorOverrides(args.OperatorChannels, args.CatalogSources); err != nil {
 		return nil, err
 	}
+	if err := apiSNC.ValidateDNSSuffix(args.Version, args.DNSuffix); err != nil {
+		return nil, err
+	}
 	version := args.Version
 	var offeringCRN string
 	if version == "" {
