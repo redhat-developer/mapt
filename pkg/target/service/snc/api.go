@@ -13,7 +13,8 @@ var (
 	StackName = "stackOpenshiftSNC"
 	OCPSNCID  = "snc"
 
-	consoleURLRegex = "https://console-openshift-console.apps.%s.nip.io"
+	// DefaultDNSSuffix is used when no custom suffix is set on SNCArgs.
+	DefaultDNSSuffix = "nip.io"
 
 	OutputHost           = "aosHost"
 	OutputUsername       = "aosUsername"
@@ -40,6 +41,25 @@ func CommandCaServiceRan(version string) string {
 	return fmt.Sprintf(commandCaServiceRan, util.If(semver.Compare(version, ContextAdminStarterVersion) < 0, contextSystemAdmin, contextAdmin))
 }
 
+// DNSSuffixOrDefault returns dnsSuffix when set, DefaultDNSSuffix otherwise.
+func DNSSuffixOrDefault(dnsSuffix string) string {
+	return util.If(dnsSuffix != "", dnsSuffix, DefaultDNSSuffix)
+}
+
+// ConsoleURL returns the URL of the OpenShift console for the cluster
+// reachable at ip, using dnsSuffix (or the default one when empty) as the
+// DNS suffix.
+func ConsoleURL(ip, dnsSuffix string) string {
+	return fmt.Sprintf("https://console-openshift-console.apps.%s.%s", ip, DNSSuffixOrDefault(dnsSuffix))
+}
+
+// APIServerURL returns the URL of the OpenShift API server for the cluster
+// reachable at ip, using dnsSuffix (or the default one when empty) as the
+// DNS suffix.
+func APIServerURL(ip, dnsSuffix string) string {
+	return fmt.Sprintf("https://api.%s.%s:6443", ip, DNSSuffixOrDefault(dnsSuffix))
+}
+
 type SNCArgs struct {
 	Prefix                  string
 	ComputeRequest          *cr.ComputeRequestArgs
@@ -53,6 +73,10 @@ type SNCArgs struct {
 	Profiles                []string
 	OperatorChannels        map[string]string
 	CatalogSources          map[string]string
+	// DNSSuffix overrides the nip.io default used for the cluster endpoints.
+	// When empty the SNC bundle falls back to its own default (nip.io). It
+	// requires a bundle including https://github.com/crc-org/snc/pull/1266.
+	DNSuffix string
 	// VpcID, when non-empty, reuses an existing IBM Cloud VPC instead of
 	// creating a new one. A new subnet is still provisioned inside it.
 	VpcID string

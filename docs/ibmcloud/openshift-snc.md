@@ -69,6 +69,27 @@ mapt ibmcloud openshift-snc create \
     --pull-secret-file /path/to/pull-secret
 ```
 
+With a custom DNS suffix (instead of the `nip.io` default):
+
+```bash
+mapt ibmcloud openshift-snc create \
+    --version 4.22.14 \
+    --project-name my-snc \
+    --backed-url file:///workspace \
+    --conn-details-output /tmp/snc \
+    --pull-secret-file /path/to/pull-secret \
+    --dns-suffix sslip.io
+```
+
+The suffix is written to `/opt/crc/dns-suffix` on the instance and picked up by
+the `ocp-custom-domain` service, which patches the console, OAuth, API server
+and image registry endpoints accordingly. The generated `kubeconfig` and the
+reported console URL follow the same suffix. The suffix must resolve
+`api.<IP>.<suffix>` and `*.apps.<IP>.<suffix>` — where `<IP>` is the instance
+floating IP — and it requires an SNC bundle including
+[crc-org/snc#1266](https://github.com/crc-org/snc/pull/1266); older bundles
+ignore the setting and keep using `nip.io`.
+
 ### Outputs
 
 Files written to the path defined by `--conn-details-output`:
@@ -78,7 +99,7 @@ Files written to the path defined by `--conn-details-output`:
 | `host` | Floating IP of the instance |
 | `username` | SSH username (`core`) |
 | `id_rsa` | Private key for the instance |
-| `kubeconfig` | Kubeconfig for the cluster (API server points to the floating IP via nip.io) |
+| `kubeconfig` | Kubeconfig for the cluster (API server points to the floating IP via the configured DNS suffix, `nip.io` by default) |
 
 ### Pulumi passphrase handling
 

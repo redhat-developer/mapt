@@ -32,6 +32,9 @@ const (
 	operatorChannelDesc = "override the OLM subscription channel for an operator (--operator-channel serverless-operator=preview,nfd=4.17)"
 	catalogSource       = "catalog-source"
 	catalogSourceDesc   = "override the OLM catalog source with a custom index image (--catalog-source serverless-operator=quay.io/my-org/my-index:latest)"
+
+	dnsSuffix     = "dns-suffix"
+	dnsSuffixDesc = "DNS suffix used for the cluster endpoints instead of the nip.io default (e.g. sslip.io or a domain you control). The cluster IP is embedded in the hostname (api.<IP>.<suffix>), so the suffix must resolve wildcards of the instance public IP. It requires an SNC bundle including crc-org/snc#1266"
 )
 
 func GetOpenshiftSNCCmd() *cobra.Command {
@@ -97,9 +100,11 @@ func createSNC() *cobra.Command {
 					PullSecretFile:          viper.GetString(pullSecretFile),
 					Timeout:                 viper.GetString(params.Timeout),
 					ServiceEndpoints:        params.NetworkServiceEndpoints(),
-					Profiles:         profiles,
-					OperatorChannels: viper.GetStringMapString(operatorChannel),
-					CatalogSources:   viper.GetStringMapString(catalogSource)}); err != nil {
+					Profiles:                profiles,
+					OperatorChannels:        viper.GetStringMapString(operatorChannel),
+					CatalogSources:          viper.GetStringMapString(catalogSource),
+					DNSuffix:                viper.GetString(dnsSuffix),
+				}); err != nil {
 				return err
 			}
 			return nil
@@ -116,6 +121,7 @@ func createSNC() *cobra.Command {
 	flagSet.StringSliceP(sncProfile, "", []string{}, sncProfileDesc)
 	flagSet.StringToStringP(operatorChannel, "", nil, operatorChannelDesc)
 	flagSet.StringToStringP(catalogSource, "", nil, catalogSourceDesc)
+	flagSet.StringP(dnsSuffix, "", "", dnsSuffixDesc)
 	params.AddComputeRequestFlags(flagSet)
 	params.AddSpotFlags(flagSet)
 	params.AddNetworkFlags(flagSet, awsParams.ServiceEndpointsDesc)

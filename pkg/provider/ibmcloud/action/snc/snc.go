@@ -24,8 +24,8 @@ import (
 	"github.com/redhat-developer/mapt/pkg/util"
 	"github.com/redhat-developer/mapt/pkg/util/file"
 	"github.com/redhat-developer/mapt/pkg/util/logging"
-	"github.com/redhat-developer/mapt/pkg/util/ssh"
 	resourcesUtil "github.com/redhat-developer/mapt/pkg/util/resources"
+	"github.com/redhat-developer/mapt/pkg/util/ssh"
 )
 
 var kubeconfigURLPattern = regexp.MustCompile(`https://api\.crc\.testing:\d+`)
@@ -34,12 +34,15 @@ var kubeconfigURLPattern = regexp.MustCompile(`https://api\.crc\.testing:\d+`)
 var cloudConfigTemplate []byte
 
 type dataValues struct {
-	Username         string
-	PubKey           string
-	PublicIP         string
-	PullSecretB64    string
+	Username          string
+	PubKey            string
+	PublicIP          string
+	PullSecretB64     string
 	KubeAdminPassword string
 	DeveloperPassword string
+	// DNS suffix for the cluster endpoints. When empty the SNC bundle keeps
+	// its own default (nip.io).
+	DNSSuffix string
 }
 
 type sncRequest struct {
@@ -57,6 +60,7 @@ type sncRequest struct {
 	profiles                []string
 	operatorChannels        map[string]string
 	catalogSources          map[string]string
+	dnsSuffix               string
 	// bareMetal is true when the request needs nested virtualization. IBM
 	// Cloud provides it on a bare metal server only.
 	bareMetal bool
@@ -183,6 +187,7 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 		profiles:                args.Profiles,
 		operatorChannels:        args.OperatorChannels,
 		catalogSources:          args.CatalogSources,
+		dnsSuffix:               args.DNSuffix,
 	}
 	cs := manager.Stack{
 		StackName:           mCtx.StackNameByProject(apiSNC.StackName),
@@ -198,7 +203,8 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 	return apiSNC.Results(sr, &prefix,
 		mCtx.GetResultsOutputPath(),
 		nil,
-		r.disableClusterReadiness)
+		r.disableClusterReadiness,
+		r.dnsSuffix)
 }
 
 func Destroy(mCtxArgs *mc.ContextArgs) error {
@@ -296,7 +302,7 @@ func (r *sncRequest) deploy(ctx *pulumi.Context) error {
 		n.Floatingip.Address)
 
 	kc, err := kubeconfig(ctx, r.prefix, n.Floatingip.Address, pk,
-		*r.version, r.disableClusterReadiness, []pulumi.Resource{fipAssoc})
+		*r.version, r.disableClusterReadiness, r.dnsSuffix, []pulumi.Resource{fipAssoc})
 	if err != nil {
 		return err
 	}
@@ -518,6 +524,7 @@ func (r *sncRequest) userData(
 				PullSecretB64:     psB64,
 				KubeAdminPassword: args[2].(string),
 				DeveloperPassword: args[3].(string),
+				DNSSuffix:         r.dnsSuffix,
 			}
 			rawCC, err := file.Template(data, string(cloudConfigTemplate))
 			if err != nil {
@@ -548,7 +555,7 @@ func mimeWrapCloudConfig(rawCC string) string {
 
 func kubeconfig(ctx *pulumi.Context, prefix *string, ip pulumi.StringOutput,
 	mk *tls.PrivateKey, ocpVersion string, disableClusterReadiness bool,
-	dependencies []pulumi.Resource,
+	dnsSuffix string, dependencies []pulumi.Resource,
 ) (pulumi.StringOutput, error) {
 	sshReadyCmd, err := remote.NewCommand(ctx,
 		resourcesUtil.GetResourceName(*prefix, ibmCloudSNCID, "ssh-ready"),
@@ -634,7 +641,7 @@ func kubeconfig(ctx *pulumi.Context, prefix *string, ip pulumi.StringOutput,
 		func(args []interface{}) string {
 			return kubeconfigURLPattern.ReplaceAllString(
 				args[0].(string),
-				fmt.Sprintf("https://api.%s.nip.io:6443", args[1].(string)))
+				apiSNC.APIServerURL(args[1].(string), dnsSuffix))
 		}).(pulumi.StringOutput)
 	return kc, nil
 }

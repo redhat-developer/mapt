@@ -47,6 +47,37 @@ After the AMI is published and accessible by the account, we can use the followi
 
 After the above command succeeds the `kubeconfig` to access the deployed cluster will be available in `/tmp/snc/kubeconfig`
 
+## Custom DNS suffix
+
+By default the cluster endpoints use `nip.io` to map the instance public IP to
+resolvable hostnames (`api.<IP>.nip.io`, `*.apps.<IP>.nip.io`). Use the
+`--dns-suffix` flag to replace it with another wildcard DNS service (e.g.
+`sslip.io`) or a domain you control:
+
+```
+% mapt aws openshift-snc create \
+    --version 4.21.0 \
+    --project-name mapt-snc \
+    --backed-url file:///home/tester/workspace \
+    --conn-details-output /tmp/snc \
+    --pull-secret-file /home/tester/Downloads/pull-secret \
+    --dns-suffix sslip.io
+```
+
+The suffix is written to `/opt/crc/dns-suffix` on the instance and picked up by
+the `ocp-custom-domain` service, which patches the console, OAuth, API server
+and image registry endpoints accordingly. The generated `kubeconfig` and the
+reported console URL follow the same suffix.
+
+> [!NOTE]
+>
+> - The suffix must be able to resolve the cluster hostnames: it is used as
+>   `api.<IP>.<suffix>` and `*.apps.<IP>.<suffix>`, where `<IP>` is the
+>   instance public IP.
+> - This requires an SNC bundle including
+>   [crc-org/snc#1266](https://github.com/crc-org/snc/pull/1266); older
+>   bundles ignore the setting and keep using `nip.io`.
+
 ## Profiles
 
 Profiles are optional addons that are installed on the SNC cluster after it is ready. Use the `--profile` flag to enable one or more profiles:
