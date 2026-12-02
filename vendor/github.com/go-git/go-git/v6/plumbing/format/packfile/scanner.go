@@ -12,6 +12,7 @@ import (
 	"io"
 	"sync"
 
+	gogitsync "github.com/go-git/go-git/v6/internal/sync"
 	"github.com/go-git/go-git/v6/plumbing"
 	format "github.com/go-git/go-git/v6/plumbing/format/config"
 	packutil "github.com/go-git/go-git/v6/plumbing/format/packfile/util"
@@ -19,18 +20,18 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/storer"
 	"github.com/go-git/go-git/v6/utils/binary"
 	"github.com/go-git/go-git/v6/utils/ioutil"
-	gogitsync "github.com/go-git/go-git/v6/utils/sync"
 )
 
 var (
-	// ErrEmptyPackfile is returned by ReadHeader when no data is found in the packfile.
+	// ErrEmptyPackfile is returned when the packfile holds no data.
 	ErrEmptyPackfile = NewError("empty packfile")
-	// ErrBadSignature is returned by ReadHeader when the signature in the packfile is incorrect.
+	// ErrBadSignature is returned when the packfile does not start with the
+	// pack signature, including when it is too short to hold one.
 	ErrBadSignature = NewError("bad signature")
 	// ErrMalformedPackfile is returned when the packfile format is incorrect.
 	ErrMalformedPackfile = NewError("malformed pack file")
-	// ErrUnsupportedVersion is returned by ReadHeader when the packfile version is
-	// different than VersionSupported.
+	// ErrUnsupportedVersion is returned when the packfile version is not
+	// VersionSupported.
 	ErrUnsupportedVersion = NewError("unsupported packfile version")
 	// ErrSeekNotSupported returned if seek is not support.
 	ErrSeekNotSupported = NewError("not seek support")
@@ -39,6 +40,13 @@ var (
 	// packfile never produces more data than the declared size; exceeding it
 	// indicates a structurally invalid entry.
 	ErrInflatedSizeMismatch = errors.New("packfile: inflated object exceeds declared size")
+	// ErrInflatedSizeShort is the converse: the object inflated to fewer
+	// bytes than its header declared. Canonical Git enforces the same
+	// equality when it unpacks an entry: the stream has to end exactly at
+	// the declared size. The
+	// declared size is what the object id is computed over, so a short
+	// stream would otherwise be indexed under an id that does not hash it.
+	ErrInflatedSizeShort = errors.New("inflated object size mismatch")
 )
 
 // boundedWriter passes writes through to w up to limit bytes total, then
@@ -168,6 +176,8 @@ type Scanner struct {
 	packhash gogithash.Hash
 	// objectIdSize holds the object ID size.
 	objectIDSize int
+	// packSize holds the size of the pack, set once its checksum is read.
+	packSize int64
 
 	// next holds what state function should be executed on the next
 	// call to Scan().
@@ -267,6 +277,7 @@ func (r *Scanner) Reset() error {
 	r.objIndex = -1
 	r.version = 0
 	r.objects = 0
+	r.packSize = 0
 	r.packData = PackData{}
 	r.err = nil
 	r.nextFn = packHeaderSignature
@@ -332,14 +343,23 @@ func (r *Scanner) inflateContent(contentOffset int64, writer io.Writer, declared
 		return err
 	}
 
-	zr, err := gogitsync.GetZlibReader(r.scannerReader)
+	// See objectEntry for why zlib reads rbuf directly.
+	zr, err := gogitsync.GetZlibReader(r.scannerReader.rbuf)
 	if err != nil {
 		return fmt.Errorf("zlib reset error: %w", err)
 	}
 	defer gogitsync.PutZlibReader(zr)
 
-	_, err = ioutil.CopyBufferPool(bounded, zr)
-	return err
+	n, err := ioutil.CopyBufferPool(bounded, zr)
+	if err != nil {
+		return err
+	}
+	if n != declaredSize {
+		return ErrInflatedSizeShort
+	}
+	// zlib read rbuf directly, so offset only catches up on a flush. A Scan
+	// that follows reads offset before it flushes.
+	return r.Flush()
 }
 
 // scan goes through the next stateFn.
@@ -369,11 +389,12 @@ type stateFn func(*Scanner) (stateFn, error)
 // that handles the entire packfile header.
 func packHeaderSignature(r *Scanner) (stateFn, error) {
 	start := make([]byte, 4)
-	n, err := r.Read(start)
-	if err != nil {
-		if n == 0 && err == io.EOF {
-			return nil, ErrEmptyPackfile
-		}
+	// Input too short to hold a signature falls through to ErrBadSignature.
+	_, err := io.ReadFull(r, start)
+	if err == io.EOF {
+		return nil, ErrEmptyPackfile
+	}
+	if err != nil && err != io.ErrUnexpectedEOF {
 		return nil, fmt.Errorf("read signature: %w", err)
 	}
 
@@ -425,6 +446,75 @@ func packObjectsQty(r *Scanner) (stateFn, error) {
 	return nil, nil
 }
 
+// readObjectHeader reads the header of the object entry at offset, the
+// reader's current position: its type, size and, for a delta, its base. It
+// leaves the reader at the start of the entry's compressed content.
+func (r *Scanner) readObjectHeader(offset int64) (ObjectHeader, error) {
+	b := []byte{0}
+	_, err := r.Read(b)
+	if err != nil {
+		return ObjectHeader{}, err
+	}
+
+	typ := packutil.ObjectType(b[0])
+	if !typ.Valid() {
+		return ObjectHeader{}, fmt.Errorf("%w: invalid object type: %v", ErrMalformedPackfile, b[0])
+	}
+
+	size, err := packutil.VariableLengthSize(b[0], r)
+	if err != nil {
+		if errors.Is(err, packutil.ErrLengthOverflow) {
+			return ObjectHeader{}, fmt.Errorf("%w: %w", ErrMalformedPackfile, err)
+		}
+		return ObjectHeader{}, err
+	}
+
+	oh := ObjectHeader{
+		Offset:   offset,
+		Type:     typ,
+		diskType: typ,
+		Size:     int64(size),
+	}
+
+	switch oh.Type {
+	case plumbing.OFSDeltaObject, plumbing.REFDeltaObject:
+		oh.Hash.ResetBySize(r.objectIDSize)
+
+		// For delta objects, we need to skip the base reference
+		if oh.Type == plumbing.OFSDeltaObject {
+			no, err := binary.ReadVariableWidthInt(r.scannerReader)
+			if err != nil {
+				return ObjectHeader{}, err
+			}
+			if err := ValidateOFSDeltaBase(oh.Offset, no); err != nil {
+				return ObjectHeader{}, err
+			}
+			oh.OffsetReference = oh.Offset - no
+		} else {
+			oh.Reference.ResetBySize(r.objectIDSize)
+			_, err := oh.Reference.ReadFrom(r.scannerReader)
+			if err != nil {
+				return ObjectHeader{}, err
+			}
+		}
+	}
+
+	return oh, nil
+}
+
+// objectHeaderAt reads the header of the object entry at offset without
+// reading its content, so the content is neither inflated nor hashed. The
+// header's Hash, ContentOffset and Crc32 are not set.
+func (r *Scanner) objectHeaderAt(offset int64) (ObjectHeader, error) {
+	if err := r.SeekFromStart(offset); err != nil {
+		return ObjectHeader{}, err
+	}
+	if err := r.Flush(); err != nil {
+		return ObjectHeader{}, err
+	}
+	return r.readObjectHeader(offset)
+}
+
 // objectEntry handles the object entries within a packfile. This is generally
 // split between object headers and their contents.
 //
@@ -445,58 +535,20 @@ func objectEntry(r *Scanner) (stateFn, error) {
 	}
 	r.crc.Reset()
 
-	b := []byte{0}
-	_, err := r.Read(b)
+	oh, err := r.readObjectHeader(offset)
 	if err != nil {
 		return nil, err
-	}
-
-	typ := packutil.ObjectType(b[0])
-	if !typ.Valid() {
-		return nil, fmt.Errorf("%w: invalid object type: %v", ErrMalformedPackfile, b[0])
-	}
-
-	size, err := packutil.VariableLengthSize(b[0], r)
-	if err != nil {
-		if errors.Is(err, packutil.ErrLengthOverflow) {
-			return nil, fmt.Errorf("%w: %w", ErrMalformedPackfile, err)
-		}
-		return nil, err
-	}
-
-	oh := ObjectHeader{
-		Offset:   offset,
-		Type:     typ,
-		diskType: typ,
-		Size:     int64(size),
-	}
-
-	switch oh.Type {
-	case plumbing.OFSDeltaObject, plumbing.REFDeltaObject:
-		oh.Hash.ResetBySize(r.objectIDSize)
-
-		// For delta objects, we need to skip the base reference
-		if oh.Type == plumbing.OFSDeltaObject {
-			no, err := binary.ReadVariableWidthInt(r.scannerReader)
-			if err != nil {
-				return nil, err
-			}
-			if err := ValidateOFSDeltaBase(oh.Offset, no); err != nil {
-				return nil, err
-			}
-			oh.OffsetReference = oh.Offset - no
-		} else {
-			oh.Reference.ResetBySize(r.objectIDSize)
-			_, err := oh.Reference.ReadFrom(r.scannerReader)
-			if err != nil {
-				return nil, err
-			}
-		}
 	}
 
 	oh.ContentOffset = r.offset
 
-	zr, err := gogitsync.GetZlibReader(r.scannerReader)
+	// zlib must read the *bufio.Reader itself, not scannerReader. flate
+	// decodes a *bufio.Reader without an interface call per byte, and
+	// klauspost/compress/flate only uses its specialised decoder for such
+	// concrete types. scannerReader still sees every consumed byte, because
+	// it captures them as they enter rbuf. Passing scannerReader here made
+	// BenchmarkScannerBasic about 15% slower.
+	zr, err := gogitsync.GetZlibReader(r.scannerReader.rbuf)
 	if err != nil {
 		return nil, fmt.Errorf("zlib reset error: %w", err)
 	}
@@ -532,9 +584,12 @@ func objectEntry(r *Scanner) (stateFn, error) {
 	// the resolved object.
 	mw = &boundedWriter{w: mw, limit: oh.Size}
 
-	_, err = ioutil.CopyBufferPool(mw, zr)
+	n, err := ioutil.CopyBufferPool(mw, zr)
 	if err != nil {
 		return nil, err
+	}
+	if n != oh.Size {
+		return nil, fmt.Errorf("%w: %w", ErrMalformedPackfile, ErrInflatedSizeShort)
 	}
 
 	if err := r.Flush(); err != nil {
@@ -577,6 +632,7 @@ func packFooter(r *Scanner) (stateFn, error) {
 
 	r.packData.Section = FooterSection
 	r.packData.checksum = checksum
+	r.packSize = r.offset
 	r.nextFn = nil
 
 	return nil, nil

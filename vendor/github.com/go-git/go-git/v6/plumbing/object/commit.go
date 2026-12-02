@@ -10,10 +10,10 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 
+	"github.com/go-git/go-git/v6/internal/sync"
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/storer"
 	"github.com/go-git/go-git/v6/utils/ioutil"
-	"github.com/go-git/go-git/v6/utils/sync"
 )
 
 const (
@@ -274,6 +274,8 @@ func (c *Commit) Decode(o plumbing.EncodedObject) (err error) {
 	if !s.sawTree {
 		return fmt.Errorf("%w: missing tree header", ErrMalformedCommit)
 	}
+	c.Signature = s.sig.String()
+	c.SignatureSHA256 = s.sig256.String()
 	c.Message = s.msgbuf.String()
 	return nil
 }
