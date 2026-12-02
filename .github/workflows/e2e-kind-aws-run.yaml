@@ -1,0 +1,119 @@
+name: e2e-kind-aws-run
+
+# Run the kind target on AWS with the image built for the pull request.
+# The job assumes an IAM role through GitHub OIDC. It uses no long lived keys.
+#
+# Pull requests from this repository run in the environment
+# mapt-e2e-aws-internal. Pull requests from a fork run in the environment
+# mapt-e2e-aws-external, which requires the approval of a maintainer.
+# The approved deployment is the gate: the job runs an image built from the
+# code of the pull request, so a maintainer must review the code before the
+# approval.
+
+on:
+  workflow_run:
+    workflows: [ e2e-kind-aws-build ]
+    types: [ completed ]
+
+permissions:
+  contents: read
+
+# mapt names the AWS resources after a fixed prefix, so two runs in the same
+# region collide on the key pair name. Run one e2e at a time.
+concurrency:
+  group: e2e-kind-aws
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  AWS_DEFAULT_REGION: us-east-2
+  MAPT_TELEMETRY: "0"
+  # One fixed project and one fixed state prefix. The concurrency group below
+  # keeps a single run, and a run starts by destroying what an interrupted run
+  # left behind.
+  PROJECT_NAME: kind-e2e
+  BACKED_URL: s3://mapt-e2e-state-610952687893/e2e/kind
+
+jobs:
+  state:
+    name: read-pr-state
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      draft: ${{ steps.read.outputs.draft }}
+    steps:
+      - name: Read the pull request state
+        id: read
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          number=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${{ github.event.workflow_run.id }}" \
+            --jq '.pull_requests[0].number // empty')
+          if [ -z "${number}" ]; then
+            number=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/pulls" \
+              --jq '.[0].number // empty')
+          fi
+          if [ -z "${number}" ]; then
+            echo "draft=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          draft=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}" --jq '.draft')
+          echo "draft=${draft}" >> "${GITHUB_OUTPUT}"
+
+  internal:
+    name: e2e-kind-aws-internal
+    needs: state
+    if: ${{ needs.state.outputs.draft == 'false' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-26.04
+    # Keep the job below the 3600 s lifetime of the AWS credentials. The action
+    # also refreshes the credentials before the destroy step.
+    timeout-minutes: 45
+    environment: mapt-e2e-aws-internal
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run the e2e
+        uses: ./.github/actions/kind-e2e-aws
+        with:
+          role-arn: arn:aws:iam::610952687893:role/mapt-e2e-kind-internal
+
+  external:
+    name: e2e-kind-aws-external
+    needs: state
+    if: ${{ needs.state.outputs.draft == 'false' && github.event.workflow_run.head_repository.full_name != github.repository }}
+    runs-on: ubuntu-26.04
+    # Keep the job below the 3600 s lifetime of the AWS credentials. The action
+    # also refreshes the credentials before the destroy step.
+    timeout-minutes: 45
+    environment: mapt-e2e-aws-external
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run the e2e
+        uses: ./.github/actions/kind-e2e-aws
+        with:
+          role-arn: arn:aws:iam::610952687893:role/mapt-e2e-kind-external

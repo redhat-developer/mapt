@@ -1,0 +1,134 @@
+name: kind e2e on AWS
+description: >
+  Run the mapt kind target on AWS with the OCI image built for the pull request.
+  The action assumes an IAM role through GitHub OIDC, creates the cluster,
+  verifies the cluster and destroys it.
+
+inputs:
+  role-arn:
+    description: ARN of the IAM role to assume through GitHub OIDC
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Download the mapt image
+      uses: actions/download-artifact@v8
+      with:
+        pattern: mapt-amd64
+        path: artifacts
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ github.token }}
+
+    - name: Load the mapt image
+      id: image
+      shell: bash
+      run: |
+        podman load -i artifacts/mapt-amd64/mapt-amd64.tar
+        image=$(cat artifacts/mapt-amd64/mapt-image)
+        echo "image=${image}" >> "${GITHUB_OUTPUT}"
+        echo "Image under test: \`${image}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ env.AWS_REGION }}
+        role-duration-seconds: 3600
+
+    - name: Destroy the state of an interrupted run
+      shell: bash
+      run: |
+        set -euo pipefail
+        # A cancelled or timed out run can leave instances behind. The project
+        # name and the state prefix are fixed, so this step removes them.
+        # `aws kind destroy` returns 0 when no state exists, so an error here
+        # is a real error and it stops the job before the create step.
+        podman run --name mapt-clean --rm \
+          --volume "${PWD}:/workspace:z" \
+          --user 0 --env HOME=/opt/mapt/run \
+          --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN \
+          --env AWS_REGION --env AWS_DEFAULT_REGION --env MAPT_TELEMETRY \
+          "${{ steps.image.outputs.image }}" aws kind destroy \
+            --project-name "${PROJECT_NAME}" \
+            --backed-url "${BACKED_URL}" \
+            --force-destroy
+
+    - name: Create the kind cluster
+      id: create
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The image runs as UID 65532. The runner owns the workspace, and root
+        # in a rootless container is the runner user, so "--user 0" lets the
+        # container write the connection details as the runner.
+        mkdir -p out
+        start=$(date +%s)
+        podman run --name mapt-create --rm \
+          --volume "${PWD}:/workspace:z" \
+          --user 0 --env HOME=/opt/mapt/run \
+          --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN \
+          --env AWS_REGION --env AWS_DEFAULT_REGION --env MAPT_TELEMETRY \
+          "${{ steps.image.outputs.image }}" aws kind create \
+            --project-name "${PROJECT_NAME}" \
+            --backed-url "${BACKED_URL}" \
+            --conn-details-output /workspace/out \
+            --cpus 4 --memory 16 --disk-size 60
+        echo "create_seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT}"
+        sudo chown -R "$(id -u):$(id -g)" out 2>/dev/null || true
+
+    - name: Verify the cluster
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The exported kubeconfig must reach the cluster through the public
+        # address of the instance, not through the loopback address.
+        test -s out/kubeconfig
+        grep -Eq 'server: https://[0-9]+\.' out/kubeconfig
+        chmod 600 out/id_rsa
+        host=$(cat out/host)
+        user=$(cat out/username)
+        echo "Cluster host: ${host} (user ${user})"
+        ssh -i out/id_rsa \
+          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          -o ConnectTimeout=30 -o BatchMode=yes \
+          "${user}@${host}" \
+          'kubectl --kubeconfig /kubeconfig wait --for=condition=Ready nodes --all --timeout=300s && kubectl --kubeconfig /kubeconfig get nodes -o wide'
+
+    - name: Write the job summary
+      if: always() && steps.create.outcome == 'success'
+      shell: bash
+      run: |
+        {
+          echo "### Kind e2e on AWS"
+          echo ""
+          echo "| item | value |"
+          echo "| --- | --- |"
+          echo "| image | \`${{ steps.image.outputs.image }}\` |"
+          echo "| head sha | \`${{ github.event.workflow_run.head_sha }}\` |"
+          echo "| create | ${{ steps.create.outputs.create_seconds }} s |"
+          echo "| host | \`$(cat out/host 2>/dev/null || echo unknown)\` |"
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+    - name: Refresh the AWS credentials
+      if: always() && steps.image.outcome == 'success'
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ env.AWS_REGION }}
+        role-duration-seconds: 3600
+
+    - name: Destroy the kind cluster
+      if: always() && steps.image.outcome == 'success'
+      shell: bash
+      run: |
+        set -euo pipefail
+        podman run --name mapt-destroy --rm \
+          --volume "${PWD}:/workspace:z" \
+          --user 0 --env HOME=/opt/mapt/run \
+          --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN \
+          --env AWS_REGION --env AWS_DEFAULT_REGION --env MAPT_TELEMETRY \
+          "${{ steps.image.outputs.image }}" aws kind destroy \
+            --project-name "${PROJECT_NAME}" \
+            --backed-url "${BACKED_URL}" \
+            --force-destroy

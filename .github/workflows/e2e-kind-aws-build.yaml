@@ -1,0 +1,64 @@
+name: e2e-kind-aws-build
+
+# Build the mapt OCI image for a pull request.
+# The e2e job runs mapt from this image, so the test uses the same binary,
+# the same Pulumi plugins and the same runtime libraries as the released image.
+# This workflow holds no cloud credentials and no secrets.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'cmd/**'
+      - 'pkg/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - 'oci/**'
+      - '.github/actions/kind-e2e-aws/**'
+      - '.github/workflows/e2e-kind-aws-build.yaml'
+      - '.github/workflows/e2e-kind-aws-run.yaml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-kind-aws-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build-image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      IMG: mapt-e2e:pr-${{ github.event.pull_request.number }}
+    steps:
+      - name: Free disk space
+        uses: endersonmenezes/free-disk-space@v4
+        with:
+          remove_android: true
+          remove_dotnet: true
+          remove_haskell: true
+          rm_cmd: "rmz"
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the mapt image
+        run: make oci-build-amd64
+
+      - name: Save the mapt image
+        run: |
+          make oci-save-amd64
+          echo "${IMG}-amd64" > mapt-image
+          cat mapt-image
+
+      - name: Upload the mapt image
+        uses: actions/upload-artifact@v7
+        with:
+          name: mapt-amd64
+          path: mapt*
+          retention-days: 3
