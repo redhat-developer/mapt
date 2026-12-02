@@ -1,0 +1,229 @@
+name: kind e2e on AWS
+description: >
+  Run the mapt kind target on AWS with the OCI image of the pull request.
+  The action pulls the image from ghcr.io, assumes an IAM role through GitHub
+  OIDC, creates the cluster, verifies the cluster and destroys it.
+
+inputs:
+  role-arn:
+    description: ARN of the IAM role to assume through GitHub OIDC
+    required: true
+  image:
+    description: Image reference of the mapt image under test
+    required: true
+  build-started-at:
+    description: Time when the build run started (RFC 3339)
+    required: true
+  build-completed-at:
+    description: Time when the build run completed (RFC 3339)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Pull the mapt image
+      id: image
+      shell: bash
+      env:
+        MAPT_IMAGE: ${{ inputs.image }}
+        BUILD_STARTED_AT: ${{ inputs.build-started-at }}
+        BUILD_COMPLETED_AT: ${{ inputs.build-completed-at }}
+      run: |
+        set -euo pipefail
+        # The image comes from a public package. Accept an image reference only,
+        # and pass the value through the environment. Do not put it in a script
+        # body.
+        if [[ ! "${MAPT_IMAGE}" =~ ^[A-Za-z0-9][A-Za-z0-9._/:-]*$ ]]; then
+          echo "unexpected image reference: ${MAPT_IMAGE}" >&2
+          exit 1
+        fi
+        # The oci-pr-push workflow pushes the tag after oci-builds completes.
+        # Until that push finishes, the tag is absent or it holds the image of an
+        # earlier push. The tag is mutable, so it can also hold the image of a
+        # later build of the same pull request.
+        #
+        # Accept the image only when the build run of this workflow built it:
+        # the creation time must be inside the time window of that run. A later
+        # build of the same pull request is outside the window, so the tag
+        # cannot change under an approved deployment.
+        #
+        # A build completes at about 15 minutes. The push starts some minutes
+        # later and it can take 8 minutes for 1.5 GB, so wait 20 minutes.
+        started_at=$(date -u -d "${BUILD_STARTED_AT}" +%s) || {
+          echo "the input build-started-at is not a date: ${BUILD_STARTED_AT}" >&2
+          exit 1
+        }
+        completed_at=$(date -u -d "${BUILD_COMPLETED_AT}" +%s) || {
+          echo "the input build-completed-at is not a date: ${BUILD_COMPLETED_AT}" >&2
+          exit 1
+        }
+        # Tolerate a small clock difference between the runner and the API.
+        from=$(( started_at - 60 ))
+        to=$(( completed_at + 120 ))
+        started=$(date +%s)
+        pulled=false
+        for attempt in $(seq 1 80); do
+          if podman pull -q "${MAPT_IMAGE}"; then
+            created=$(podman image inspect --format '{{.Created}}' "${MAPT_IMAGE}")
+            created_epoch=$(date -u -d "${created:0:19}" +%s)
+            if [ "${created_epoch}" -ge "${from}" ] && [ "${created_epoch}" -le "${to}" ]; then
+              echo "the image was built by the run under test (created ${created})"
+              pulled=true
+              break
+            fi
+            echo "attempt ${attempt}: the tag holds another image (created ${created})"
+          else
+            echo "attempt ${attempt}: the tag is not available yet"
+          fi
+          sleep 15
+        done
+        if [ "${pulled}" != "true" ]; then
+          echo "the tag ${MAPT_IMAGE} did not hold the image of the run under test after $(( $(date +%s) - started )) s" >&2
+          exit 1
+        fi
+        digest=$(podman image inspect --format '{{.Digest}}' "${MAPT_IMAGE}")
+        echo "MAPT_IMAGE=${MAPT_IMAGE}" >> "${GITHUB_ENV}"
+        echo "MAPT_IMAGE_DIGEST=${digest}" >> "${GITHUB_ENV}"
+        {
+          echo "Image under test: \`${MAPT_IMAGE}\`"
+          echo ""
+          echo "Digest: \`${digest}\`"
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ env.AWS_REGION }}
+        role-duration-seconds: 3600
+
+    - name: Destroy the state of an interrupted run
+      shell: bash
+      run: |
+        set -euo pipefail
+        # A cancelled or timed out run can leave instances behind. The project
+        # name and the state prefix are fixed, so this step removes them.
+        # `aws kind destroy` returns 0 when no state exists, so an error here
+        # is a real error and it stops the job before the create step.
+        podman run --name mapt-clean --rm \
+          --volume "${PWD}:/workspace:z" \
+          --user 0 --env HOME=/opt/mapt/run \
+          --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN \
+          --env AWS_REGION --env AWS_DEFAULT_REGION --env MAPT_TELEMETRY \
+          "${MAPT_IMAGE}" aws kind destroy \
+            --project-name "${PROJECT_NAME}" \
+            --backed-url "${BACKED_URL}" \
+            --force-destroy
+
+    - name: Create the kind cluster
+      id: create
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The image runs as UID 65532. The runner owns the workspace, and root
+        # in a rootless container is the runner user, so "--user 0" lets the
+        # container write the connection details as the runner.
+        mkdir -p out
+        start=$(date +%s)
+        podman run --name mapt-create --rm \
+          --volume "${PWD}:/workspace:z" \
+          --user 0 --env HOME=/opt/mapt/run \
+          --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN \
+          --env AWS_REGION --env AWS_DEFAULT_REGION --env MAPT_TELEMETRY \
+          "${MAPT_IMAGE}" aws kind create \
+            --project-name "${PROJECT_NAME}" \
+            --backed-url "${BACKED_URL}" \
+            --conn-details-output /workspace/out \
+            --cpus 4 --memory 16 --disk-size 60
+        echo "create_seconds=$(( $(date +%s) - start ))" >> "${GITHUB_OUTPUT}"
+        sudo chown -R "$(id -u):$(id -g)" out 2>/dev/null || true
+
+    - name: Verify the cluster
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -s out/kubeconfig
+        chmod 600 out/id_rsa
+        host=$(cat out/host)
+        user=$(cat out/username)
+
+        # The exported kubeconfig must reach the cluster through the public
+        # address of the instance. A loopback or a private address means the
+        # export is not usable, so stop before the runner check.
+        server=$(awk '/^[[:space:]]+server:/{print $2; exit}' out/kubeconfig)
+        server_host=${server#https://}
+        server_host=${server_host%%:*}
+        echo "Cluster host: ${host} (user ${user})"
+        echo "Kubeconfig server: ${server}"
+        if [ "${server_host}" != "${host}" ]; then
+          echo "the exported kubeconfig points at ${server_host}, not at ${host}" >&2
+          exit 1
+        fi
+        case "${server_host}" in
+          127.*|0.0.0.0|localhost|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|169.254.*)
+            echo "the exported kubeconfig uses a private address: ${server_host}" >&2
+            exit 1
+            ;;
+        esac
+
+        # Check the exported file from the runner. This proves the certificate,
+        # the security group rule and the rewrite of the address.
+        if ! command -v kubectl >/dev/null 2>&1; then
+          version=$(curl -sSfL https://dl.k8s.io/release/stable.txt)
+          curl -sSfLo /tmp/kubectl "https://dl.k8s.io/release/${version}/bin/linux/amd64/kubectl"
+          chmod +x /tmp/kubectl
+          export PATH="/tmp:${PATH}"
+        fi
+        export KUBECONFIG="${PWD}/out/kubeconfig"
+        kubectl wait --for=condition=Ready nodes --all --timeout=300s
+        kubectl get nodes -o wide
+
+        # Check the cluster from the instance too, with the kubeconfig that the
+        # provisioner writes there.
+        ssh -i out/id_rsa \
+          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          -o ConnectTimeout=30 -o BatchMode=yes \
+          "${user}@${host}" \
+          'kubectl --kubeconfig /kubeconfig get nodes -o wide'
+
+    - name: Write the job summary
+      if: always() && steps.create.outcome == 'success'
+      shell: bash
+      env:
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        CREATE_SECONDS: ${{ steps.create.outputs.create_seconds }}
+      run: |
+        {
+          echo "### Kind e2e on AWS"
+          echo ""
+          echo "| item | value |"
+          echo "| --- | --- |"
+          echo "| image | \`${MAPT_IMAGE}\` |"
+          echo "| digest | \`${MAPT_IMAGE_DIGEST}\` |"
+          echo "| head sha | \`${HEAD_SHA}\` |"
+          echo "| create | ${CREATE_SECONDS} s |"
+          echo "| host | \`$(cat out/host 2>/dev/null || echo unknown)\` |"
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+    - name: Refresh the AWS credentials
+      if: always() && steps.image.outcome == 'success'
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        aws-region: ${{ env.AWS_REGION }}
+        role-duration-seconds: 3600
+
+    - name: Destroy the kind cluster
+      if: always() && steps.image.outcome == 'success'
+      shell: bash
+      run: |
+        set -euo pipefail
+        podman run --name mapt-destroy --rm \
+          --volume "${PWD}:/workspace:z" \
+          --user 0 --env HOME=/opt/mapt/run \
+          --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_SESSION_TOKEN \
+          --env AWS_REGION --env AWS_DEFAULT_REGION --env MAPT_TELEMETRY \
+          "${MAPT_IMAGE}" aws kind destroy \
+            --project-name "${PROJECT_NAME}" \
+            --backed-url "${BACKED_URL}" \
+            --force-destroy
