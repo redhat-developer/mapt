@@ -1,7 +1,11 @@
 package kind
 
 import (
+	"encoding/base64"
+	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestParseExtraPortMappings(t *testing.T) {
@@ -63,5 +67,66 @@ func TestParseExtraPortMappings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCloudConfigUsesAbsoluteKubeconfigPath guards against a regression where
+// the cloud config writes or reads the kubeconfig with a relative path.
+// cloud-init can run the runcmd commands from any working directory, so a
+// relative path leaves kubectl without a cluster and the provisioning fails.
+func TestCloudConfigUsesAbsoluteKubeconfigPath(t *testing.T) {
+	ccB64, err := (&CloudConfigArgs{
+		Arch:        X86_64,
+		KindVersion: "v0.33.0",
+		KindImage:   "kindest/node:v1.37.0",
+		PublicIP:    "192.0.2.10",
+		Username:    "fedora",
+	}).CloudConfig()
+	if err != nil {
+		t.Fatalf("CloudConfig() error = %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(*ccB64)
+	if err != nil {
+		t.Fatalf("the cloud config is not valid base64: %v", err)
+	}
+	cc := string(raw)
+
+	for _, relative := range []string{"> kubeconfig", "--kubeconfig kubeconfig", "eval $cmdKubeconfig"} {
+		if strings.Contains(cc, relative) {
+			t.Errorf("the cloud config uses the relative kubeconfig path %q", relative)
+		}
+	}
+	for _, required := range []string{"KUBECONFIG_FILE=/kubeconfig", "MAX_WAIT", "podman logs"} {
+		if !strings.Contains(cc, required) {
+			t.Errorf("the cloud config does not contain %q", required)
+		}
+	}
+	// cloud-init can run the runcmd commands with /bin/sh (dash). The variable
+	// SECONDS is a bash extension. With dash the value is empty and a timer
+	// based on it never expires.
+	if strings.Contains(cc, "SECONDS") {
+		t.Error("the cloud config uses SECONDS: the timeout does not work with /bin/sh (dash)")
+	}
+	// Every kubectl call needs a request timeout. The default value is 0, so a
+	// call to an API server that does not answer blocks the loop. The loop
+	// then never reaches its elapsed-time check.
+	lines := strings.Split(cc, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "kubectl ") || strings.Contains(line, "--request-timeout") {
+			continue
+		}
+		timed := false
+		for j := i + 1; j < len(lines) && j <= i+2; j++ {
+			if strings.Contains(lines[j], "--request-timeout") {
+				timed = true
+				break
+			}
+		}
+		if !timed {
+			t.Errorf("the kubectl call on line %d has no --request-timeout", i+1)
+		}
+	}
+	if err := yaml.Unmarshal(raw, &map[string]any{}); err != nil {
+		t.Errorf("the cloud config is not valid YAML: %v", err)
 	}
 }
