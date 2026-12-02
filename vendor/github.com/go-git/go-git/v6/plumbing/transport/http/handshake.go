@@ -18,8 +18,17 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/protocol/packp"
 	transport "github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/go-git/go-git/v6/storage"
-	"github.com/go-git/go-git/v6/utils/ioutil"
 )
+
+// maxReceivePackContentLength matches Git v2.54.0's default HTTP push framing.
+// http_post_buffer holds 16 packets of LARGE_PACKET_MAX (65520 bytes each).
+// rpc_read_from_out requires one packet of free space before every read, even
+// the final flush, leaving (16 - 1) * 65520 bytes for a fixed-length body.
+// post_rpc uses unknown-length framing for larger requests. See:
+// https://github.com/git/git/blob/v2.54.0/http.c
+// https://github.com/git/git/blob/v2.54.0/pkt-line.h
+// https://github.com/git/git/blob/v2.54.0/remote-curl.c
+const maxReceivePackContentLength = 15 * 65520
 
 // wrapDropped annotates err with the origin crossing that withheld credentials,
 // when there was a crossing, a credential to withhold, and err is an
@@ -365,14 +374,18 @@ func (s *smartPackSession) GetRemoteRefs(ctx context.Context, opts *transport.Ge
 		if opts != nil {
 			prefixes = opts.RefPrefixes
 		}
-		refs, err := internal.LsRefs(ctx, s.Command, s.caps, prefixes)
+		out, err := internal.LsRefs(ctx, s.Command, s.caps, prefixes)
 		if err != nil {
 			return nil, err
 		}
-		if !forPush && !internal.HasHashRef(refs) {
+		if !forPush && internal.IsEmptyLsRefs(out) {
 			return nil, transport.ErrEmptyRemoteRepository
 		}
-		return transport.NewRemoteRefs(refs), nil
+		rr := transport.NewRemoteRefs(out.References)
+		// A ref-prefix can leave HEAD's target out of the result, so take an
+		// unborn HEAD from ls-refs rather than inferring it from the refs.
+		rr.Unborn = out.UnbornHead
+		return rr, nil
 	}
 
 	if s.refs == nil {
@@ -435,7 +448,7 @@ func (s *smartPackSession) Fetch(ctx context.Context, st storage.Storer, req *tr
 
 	shallows, err := transport.NegotiatePack(ctx, st, s.caps, true, neg, neg, req)
 	if err != nil {
-		if ioutil.ReadFinished(ctx, err) {
+		if internal.ReadFinished(ctx, err) {
 			neg.closeResponse()
 		}
 		return err
@@ -447,7 +460,19 @@ func (s *smartPackSession) Fetch(ctx context.Context, st storage.Storer, req *tr
 		}
 	}
 	err = transport.FetchPack(ctx, st, s.caps, io.NopCloser(neg), shallows, req)
-	if ioutil.ReadFinished(ctx, err) {
+	if err == nil {
+		// FetchPack may stop at the pack trailer. Read the body to its end
+		// so that the connection can be reused, up to maxDrainSize so that
+		// a server that keeps sending cannot hold the fetch. A broken body
+		// fails the fetch, as it did when the pack was copied to EOF.
+		//
+		// The cap deliberately differs from Git: remote-curl hands every
+		// byte of the body to fetch-pack and so reads it to the end
+		// (rpc_in, remote-curl.c:828-846 at v2.54.0). Past the cap the
+		// response is abandoned rather than drained.
+		_, err = io.Copy(io.Discard, io.LimitReader(neg, maxDrainSize))
+	}
+	if internal.ReadFinished(ctx, err) {
 		neg.closeResponse()
 	}
 	return err
@@ -500,7 +525,7 @@ func (s *smartPackSession) fetchV2(ctx context.Context, st storage.Storer, req *
 func (s *smartPackSession) Push(ctx context.Context, st storage.Storer, req *transport.PushRequest) error {
 	rwc := &httpRequester{session: s, ctx: ctx}
 	err := transport.SendPack(ctx, st, s.caps, rwc, io.NopCloser(rwc), req)
-	if ioutil.ReadFinished(ctx, err) && rwc.resp != nil {
+	if internal.ReadFinished(ctx, err) && rwc.resp != nil {
 		_ = rwc.resp.Body.Close()
 	}
 	return err
@@ -577,6 +602,9 @@ func (r *httpRequester) doPost() error {
 	if err != nil {
 		return err
 	}
+	if r.session.service == transport.ReceivePackService && httpReq.ContentLength > maxReceivePackContentLength {
+		httpReq.ContentLength = -1
+	}
 	httpReq.Header.Set("Content-Type", fmt.Sprintf("application/x-%s-request", r.session.service))
 	httpReq.Header.Set("Accept", fmt.Sprintf("application/x-%s-result", r.session.service))
 	httpReq.Header.Set("User-Agent", capability.DefaultAgent())
@@ -643,7 +671,7 @@ func (n *httpNegotiator) Close() error {
 // altogether, so no request follows that the connection could serve.
 //
 // Whether the body was read to its end is the caller's affair. So is whether
-// closing is safe at all — ioutil.ReadFinished answers that, and a caller that
+// closing is safe at all. internal.ReadFinished answers that, and a caller that
 // does not ask races the context reader wrapped around this body.
 func (n *httpNegotiator) closeResponse() {
 	if n.current != nil && n.current.resp != nil {

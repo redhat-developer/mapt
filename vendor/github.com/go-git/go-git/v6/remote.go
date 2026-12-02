@@ -335,7 +335,11 @@ func (r *Remote) addReachableTags(localRefs []*plumbing.Reference, remoteRefs st
 			}
 
 			if isAncestor, err := tagCommit.IsAncestor(c); err == nil && isAncestor {
-				*cmds = append(*cmds, &packp.Command{Name: tag.Name(), New: tag.Hash()})
+				*cmds = append(*cmds, &packp.Command{
+					Name: tag.Name(),
+					Old:  plumbing.ZeroID(tag.Hash().Format()),
+					New:  tag.Hash(),
+				})
 			}
 		}
 	}
@@ -657,11 +661,8 @@ func referenceStorageFromRefs(refs []*plumbing.Reference, filterPeeled bool) mem
 // storer will not take can arrive even after the advertisement has been
 // filtered — "+refs/*:refs/*" onto a remote name go-git holds to a stricter
 // rule than check_refname_format, say. Git answers per-reference rather than
-// per-fetch, in get_fetch_map:
-//
-//	error(_("* Ignoring funny ref '%s' locally"), (*rmp)->peer_ref->name);
-//
-// and finishes with the references that remain, exiting 0.
+// per-fetch: get_fetch_map (remote.c) reports the name it is ignoring, and the
+// fetch finishes with the references that remain, exiting 0.
 //
 // Every arm of the storer's name gate wraps plumbing.ErrInvalidReferenceName,
 // so this recognises all of them rather than the format rule alone. That
@@ -689,15 +690,9 @@ func unstorableRefName(name, source plumbing.ReferenceName, err error) bool {
 // out of the storer, so a single unusable name costs that one reference rather
 // than the whole fetch.
 //
-// This is filter_refs in fetch-pack.c, which checks the same thing in the same
-// place and says nothing about it:
-//
-//	if (starts_with(ref->name, "refs/") &&
-//	    check_refname_format(ref->name, 0)) {
-//		/* trash or a peeled value; do not even add it to unmatched list */
-//		free_one_ref(ref);
-//		continue;
-//	}
+// This is what Git does in filter_refs (fetch-pack.c): an advertised name under
+// refs/ that fails the format check is dropped without a message, before it
+// can be matched against anything.
 //
 // Only names under refs/ are judged, as there: HEAD is advertised and is not
 // one. Git also relies on this to drop the null-object-id entries it emits for
@@ -946,7 +941,7 @@ func (r *Remote) deleteReferences(rs config.RefSpec,
 		cmd := &packp.Command{
 			Name: ref.Name(),
 			Old:  ref.Hash(),
-			New:  plumbing.ZeroHash,
+			New:  plumbing.ZeroID(ref.Hash().Format()),
 		}
 		*cmds = append(*cmds, cmd)
 		return nil
@@ -963,7 +958,7 @@ func (r *Remote) addObject(rs config.RefSpec,
 
 	cmd := &packp.Command{
 		Name: rs.Dst(""),
-		Old:  plumbing.ZeroHash,
+		Old:  plumbing.ZeroID(localObject.Format()),
 		New:  localObject,
 	}
 	remoteRef, err := remoteRefs.Reference(cmd.Name)
@@ -1007,7 +1002,7 @@ func (r *Remote) addReferenceIfRefSpecMatches(rs config.RefSpec,
 
 	cmd := &packp.Command{
 		Name: rs.Dst(localRef.Name()),
-		Old:  plumbing.ZeroHash,
+		Old:  plumbing.ZeroID(localRef.Hash().Format()),
 		New:  localRef.Hash(),
 	}
 
@@ -1071,7 +1066,7 @@ func (r *Remote) checkForceWithLease(localRef *plumbing.Reference, cmd *packp.Co
 }
 
 func checkTagUpdate(cmd *packp.Command) error {
-	if cmd.Name.IsTag() && cmd.Old != plumbing.ZeroHash {
+	if cmd.Name.IsTag() && !cmd.Old.IsZero() {
 		return fmt.Errorf("tag already exists: %s", cmd.Name.String())
 	}
 
@@ -1504,24 +1499,22 @@ func (r *Remote) updateLocalReferenceStorage(
 		}
 	}
 
-	if tagMode == plumbing.NoTags {
-		return updated, nil
-	}
+	if tagMode != plumbing.NoTags {
+		tags := fetchedRefs
+		if isWildcard {
+			tags = remoteRefs
+		}
+		tagUpdated, tagForceNeeded, err := r.buildFetchedTags(tags, tagMode == plumbing.AllTags, force)
+		if err != nil {
+			return updated, err
+		}
 
-	tags := fetchedRefs
-	if isWildcard {
-		tags = remoteRefs
-	}
-	tagUpdated, tagForceNeeded, err := r.buildFetchedTags(tags, tagMode == plumbing.AllTags, force)
-	if err != nil {
-		return updated, err
-	}
-
-	if tagUpdated {
-		updated = true
-	}
-	if tagForceNeeded {
-		forceNeeded = true
+		if tagUpdated {
+			updated = true
+		}
+		if tagForceNeeded {
+			forceNeeded = true
+		}
 	}
 
 	if forceNeeded {

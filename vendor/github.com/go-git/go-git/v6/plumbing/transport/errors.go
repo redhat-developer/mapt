@@ -21,6 +21,14 @@ var (
 	ErrInvalidRequest         = errors.New("invalid request")
 )
 
+// ErrPackJunk is returned by a fetch, through [FetchPack] or a v2
+// [Session.Fetch], when the storage leaves pack data unread after the pack
+// trailer. The pack is already stored by then. Git's outcome for such data
+// depends on how it unpacks the pack, and the check is best effort: the
+// fetch reports only junk the storage left unread, so small junk can go
+// unnoticed. See [FetchPack].
+var ErrPackJunk = internal.ErrPackJunk
+
 // Transport capability and support errors.
 var (
 	ErrConnectUnsupported        = errors.New("transport does not support raw connections")
@@ -70,6 +78,17 @@ type CredentialsDroppedError struct {
 func (e *CredentialsDroppedError) Error() string {
 	return fmt.Sprintf(
 		"credentials for %s were not sent to %s because a redirect crossed an origin boundary",
-		e.From, e.To,
+		originString(e.From), originString(e.To),
 	)
+}
+
+// originString renders u, or "<nil>" when u is nil. Passing a nil *url.URL to
+// fmt directly would rely on fmt recovering the nil dereference in
+// (*url.URL).String, and on Windows the hardware fault behind that can
+// corrupt the heap (golang/go#81238).
+func originString(u *url.URL) string {
+	if u == nil {
+		return "<nil>"
+	}
+	return u.String()
 }
