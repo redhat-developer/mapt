@@ -2,6 +2,10 @@
 runcmd:
   - mount -o remount,rw /sysroot
   - xfs_growfs /sysroot
+  # Rewrite ingresses.config/cluster spec.domain in etcd while the API
+  # server is not running yet. Best effort: on any failure the normal
+  # boot continues unchanged.
+  - bash /usr/local/bin/etcd-domain-surgery.sh "apps.{{ .PublicIP }}.nip.io" || true
   - systemctl enable --now kubelet
   - echo "{{ .PublicIP }}" > /opt/crc/eip
   - chmod 0644 /opt/crc/eip
@@ -33,3 +37,8 @@ write_files:
   owner: root:root
   path: /etc/sysconfig/crc-env
   permissions: '0644'
+- path: /usr/local/bin/etcd-domain-surgery.sh
+  content: |
+{{ .EtcdSurgeryScript }}
+  owner: root:root
+  permissions: '0755'

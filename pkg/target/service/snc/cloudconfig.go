@@ -55,11 +55,18 @@ func CloudConfig(data DataValues) (*string, error) {
 	templateConfig := string(CloudConfigFile[:])
 	cc, err := file.Template(cloudConfigData{
 		DataValues:        data,
-		EtcdSurgeryScript: indentBlock(string(etcdSurgeryScript), 6),
+		EtcdSurgeryScript: EtcdSurgeryScript(),
 	}, templateConfig)
 	if err != nil {
 		return nil, err
 	}
 	ccB64 := base64.StdEncoding.EncodeToString([]byte(cc))
 	return &ccB64, nil
+}
+
+// EtcdSurgeryScript returns the etcd domain surgery script indented for
+// embedding as a YAML block scalar, so providers assembling their own
+// cloud-config can ship the same file.
+func EtcdSurgeryScript() string {
+	return indentBlock(string(etcdSurgeryScript), 6)
 }
