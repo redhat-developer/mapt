@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/pulumi/pulumi-aws/sdk/v7/go/aws/ec2"
@@ -31,8 +30,8 @@ import (
 	"github.com/redhat-developer/mapt/pkg/target/service/snc/profile"
 	"github.com/redhat-developer/mapt/pkg/util"
 	"github.com/redhat-developer/mapt/pkg/util/logging"
-	"github.com/redhat-developer/mapt/pkg/util/ssh"
 	resourcesUtil "github.com/redhat-developer/mapt/pkg/util/resources"
+	"github.com/redhat-developer/mapt/pkg/util/ssh"
 )
 
 type openshiftSNCRequest struct {
@@ -46,10 +45,11 @@ type openshiftSNCRequest struct {
 	pullSecretFile          *string
 	serviceEndpoints        []string
 	allocationData          *allocation.AllocationResult
-	profiles         []string
-	operatorChannels map[string]string
-	catalogSources   map[string]string
-	diskSize         *int
+	profiles                []string
+	operatorChannels        map[string]string
+	catalogSources          map[string]string
+	dnsSuffix               string
+	diskSize                *int
 }
 
 func (r *openshiftSNCRequest) validate() error {
@@ -77,6 +77,9 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (_ *apiSNC.SNCResult
 	if err := profile.ValidateOperatorOverrides(args.OperatorChannels, args.CatalogSources); err != nil {
 		return nil, err
 	}
+	if err := apiSNC.ValidateDNSSuffix(args.Version, args.DNSuffix); err != nil {
+		return nil, err
+	}
 	// Compose request
 	prefix := util.If(len(args.Prefix) > 0, args.Prefix, "main")
 	r := openshiftSNCRequest{
@@ -88,10 +91,11 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (_ *apiSNC.SNCResult
 		pullSecretFile:          &args.PullSecretFile,
 		timeout:                 &args.Timeout,
 		serviceEndpoints:        args.ServiceEndpoints,
-		profiles:         args.Profiles,
-		operatorChannels: args.OperatorChannels,
-		catalogSources:   args.CatalogSources,
-		diskSize:         args.ComputeRequest.DiskSize}
+		profiles:                args.Profiles,
+		operatorChannels:        args.OperatorChannels,
+		catalogSources:          args.CatalogSources,
+		dnsSuffix:               args.DNSuffix,
+		diskSize:                args.ComputeRequest.DiskSize}
 	if args.Spot != nil {
 		r.spot = args.Spot.Spot
 	}
@@ -162,7 +166,8 @@ func (r *openshiftSNCRequest) createCluster() (*apiSNC.SNCResults, error) {
 	return apiSNC.Results(sr, r.prefix,
 		r.mCtx.GetResultsOutputPath(),
 		r.allocationData.SpotPrice,
-		r.disableClusterReadiness)
+		r.disableClusterReadiness,
+		r.dnsSuffix)
 }
 
 func (r *openshiftSNCRequest) deploy(ctx *pulumi.Context) error {
@@ -276,7 +281,7 @@ func (r *openshiftSNCRequest) deploy(ctx *pulumi.Context) error {
 		}
 	}
 	// Use kubeconfig as the readiness for the cluster
-	kubeconfig, err := kubeconfig(ctx, r.prefix, c, keyResources.PrivateKey, *r.version, r.disableClusterReadiness)
+	kubeconfig, err := kubeconfig(ctx, r.prefix, c, keyResources.PrivateKey, *r.version, r.disableClusterReadiness, r.dnsSuffix)
 	if err != nil {
 		return err
 	}
@@ -399,7 +404,8 @@ func (r *openshiftSNCRequest) userData(ctx *pulumi.Context,
 				PublicIP:                 args[1].(string),
 				SSMPullSecretName:        *psName,
 				SSMKubeAdminPasswordName: *kaPassName,
-				SSMDeveloperPasswordName: *devPassName})
+				SSMDeveloperPasswordName: *devPassName,
+				DNSSuffix:                r.dnsSuffix})
 			return *ccB64, err
 		}).(pulumi.StringOutput)
 
@@ -411,6 +417,7 @@ func kubeconfig(ctx *pulumi.Context,
 	c *compute.Compute, mk *tls.PrivateKey,
 	ocpVersion string,
 	disableClusterReadiness bool,
+	dnsSuffix string,
 ) (pulumi.StringOutput, error) {
 	// Once the cluster setup is comleted we
 	// get the kubeconfig file from the host running the cluster
@@ -458,9 +465,8 @@ func kubeconfig(ctx *pulumi.Context,
 	}
 	kubeconfig := pulumi.All(getKC.Stdout, c.Eip.PublicIp).ApplyT(
 		func(args []interface{}) string {
-			return strings.ReplaceAll(args[0].(string),
-				"https://api.crc.testing:6443",
-				fmt.Sprintf("https://api.%s.nip.io:6443", args[1].(string)))
+			return apiSNC.RewriteAPIServerURL(
+				args[0].(string), args[1].(string), dnsSuffix)
 		}).(pulumi.StringOutput)
 	return kubeconfig, nil
 }

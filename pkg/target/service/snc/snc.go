@@ -10,7 +10,7 @@ import (
 
 func Results(stackResult auto.UpResult, prefix *string,
 	resultOutputPath string, spotPrice *float64,
-	disableClusterReadiness bool) (*SNCResults, error) {
+	disableClusterReadiness bool, dnsSuffix string) (*SNCResults, error) {
 	username, err := getResultOutput(OutputUsername, stackResult, prefix)
 	if err != nil {
 		return nil, err
@@ -53,9 +53,9 @@ func Results(stackResult auto.UpResult, prefix *string,
 		}
 	}
 
-	consoleURL := fmt.Sprintf(consoleURLRegex, host)
+	consoleURL := ConsoleURL(host, dnsSuffix)
 	if eip, ok := stackResult.Outputs[hostIPKey].Value.(string); ok {
-		fmt.Printf("Cluster has been started you can access console at: %s.\n", fmt.Sprintf(consoleURLRegex, eip))
+		fmt.Printf("Cluster has been started you can access console at: %s.\n", ConsoleURL(eip, dnsSuffix))
 	}
 
 	return &SNCResults{

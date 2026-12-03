@@ -33,3 +33,8 @@ write_files:
   owner: root:root
   path: /etc/sysconfig/crc-env
   permissions: '0644'
+{{ if .DNSSuffix }}- path: /opt/crc/dns-suffix
+  content: {{ .DNSSuffix }}
+  owner: root:root
+  permissions: '0644'
+{{ end }}

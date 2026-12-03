@@ -17,6 +17,9 @@ type DataValues struct {
 	SSMPullSecretName        string
 	SSMKubeAdminPasswordName string
 	SSMDeveloperPasswordName string
+	// DNS suffix for the cluster endpoints. When empty the SNC bundle keeps
+	// its own default (nip.io).
+	DNSSuffix string
 }
 
 //go:embed cloud-config
