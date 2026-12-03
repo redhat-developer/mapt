@@ -62,17 +62,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
+          # A run of a pull request from this repository reports the pull
+          # request it belongs to.
           number=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" \
             --jq '.pull_requests[0].number // empty')
+          # A run of a pull request from a fork reports an empty list, and the
+          # commit endpoint does not find a commit of a fork. Look the pull
+          # request up by its head, then keep the one with this commit.
           if [ -z "${number}" ]; then
-            number=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/pulls" \
-              --jq '.[0].number // empty')
+            number=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" \
+              -f state=all \
+              -f "head=${HEAD_REPO_OWNER}:${HEAD_BRANCH}" \
+              --jq "[.[] | select(.head.sha == \"${HEAD_SHA}\") | .number] | first // empty")
           fi
           if [ -z "${number}" ]; then
             # No pull request, so there is nothing to test.
+            echo "no pull request holds the commit ${HEAD_SHA}"
             {
               echo "number="
               echo "draft=true"
