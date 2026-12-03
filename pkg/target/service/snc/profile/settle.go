@@ -65,18 +65,74 @@ func waitForMachineConfigPoolsSettled(ctx context.Context, dc dynamic.Interface,
 			return fmt.Errorf(
 				"timed out waiting for the MachineConfigPools to report Updated=True and Updating=False")
 		}
-		pools, err := dc.Resource(machineConfigPoolGVR).List(ctx, metav1.ListOptions{})
-		if err != nil {
+		settled, pending, err := poolsSettled(ctx, dc)
+		switch {
+		case err != nil:
 			logging.Debugf("waiting for MachineConfigPools: %v", err)
-		} else if len(pools.Items) > 0 {
-			pending := pendingPools(pools.Items)
-			if len(pending) == 0 {
-				return nil
-			}
+		case settled:
+			return nil
+		default:
 			logging.Debugf("waiting for MachineConfigPools: %v", pending)
 		}
 		time.Sleep(settlePollInterval)
 	}
+}
+
+// waitForStableBootID waits until every node is Ready, every MachineConfigPool is
+// settled, and every node keeps the same bootID for stableWindow.
+//
+// The pool check runs again on every pass: a rollout can start after the pools
+// settle once, and the node bootID does not move until that rollout reboots it. A
+// pool that is not settled restarts the window.
+func waitForStableBootID(ctx context.Context, dc dynamic.Interface,
+	stableWindow time.Duration, deadline time.Time) error {
+	since := map[string]time.Time{}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		now := time.Now()
+		if now.After(deadline) {
+			return fmt.Errorf("timed out waiting for a stable node bootID")
+		}
+		settled, pending, err := poolsSettled(ctx, dc)
+		if err != nil {
+			logging.Debugf("waiting for MachineConfigPools: %v", err)
+			since = map[string]time.Time{}
+		} else if !settled {
+			logging.Debugf("a machine config rollout started again: %v", pending)
+			since = map[string]time.Time{}
+		} else if ids, ready := listBootIDs(ctx, dc); ready {
+			seen := make(map[string]time.Time, len(ids))
+			for _, id := range ids {
+				first, ok := since[id]
+				if !ok {
+					first = now
+				}
+				seen[id] = first
+			}
+			since = seen
+			if stableFor(seen, stableWindow, now) {
+				return nil
+			}
+		}
+		time.Sleep(settlePollInterval)
+	}
+}
+
+// poolsSettled reports whether the cluster has a MachineConfigPool and every pool
+// reports Updated=True and Updating=False. The second value names the pools that
+// are not settled.
+func poolsSettled(ctx context.Context, dc dynamic.Interface) (bool, []string, error) {
+	pools, err := dc.Resource(machineConfigPoolGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return false, nil, err
+	}
+	if len(pools.Items) == 0 {
+		return false, nil, nil
+	}
+	pending := pendingPools(pools.Items)
+	return len(pending) == 0, pending, nil
 }
 
 // pendingPools returns the names of the pools that are not settled yet.
@@ -93,39 +149,15 @@ func pendingPools(items []unstructured.Unstructured) []string {
 	return pending
 }
 
-// waitForStableBootID waits until every node is Ready and keeps the same bootID
-// for stableWindow. A rollout that starts after the pools report settled moves the
-// bootID, so the wait starts again for that node.
-func waitForStableBootID(ctx context.Context, dc dynamic.Interface,
-	stableWindow time.Duration, deadline time.Time) error {
-	since := map[string]time.Time{}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		now := time.Now()
-		if now.After(deadline) {
-			return fmt.Errorf("timed out waiting for a stable node bootID")
-		}
-		nodes, err := dc.Resource(nodeGVR).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			logging.Debugf("waiting for nodes: %v", err)
-		} else if ids, ready := bootIDs(nodes.Items); ready {
-			seen := make(map[string]time.Time, len(ids))
-			for _, id := range ids {
-				first, ok := since[id]
-				if !ok {
-					first = now
-				}
-				seen[id] = first
-			}
-			since = seen
-			if stableFor(seen, stableWindow, now) {
-				return nil
-			}
-		}
-		time.Sleep(settlePollInterval)
+// listBootIDs returns the bootID of every node. It returns false when a node is not
+// Ready or reports no bootID, or when the call fails.
+func listBootIDs(ctx context.Context, dc dynamic.Interface) ([]string, bool) {
+	nodes, err := dc.Resource(nodeGVR).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		logging.Debugf("waiting for nodes: %v", err)
+		return nil, false
 	}
+	return bootIDs(nodes.Items)
 }
 
 // bootIDs returns the bootID of every node. It returns false when a node is not
