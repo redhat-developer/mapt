@@ -148,15 +148,18 @@ runs:
         user=$(cat out/username)
 
         # The exported kubeconfig must reach the cluster through the public
-        # address of the instance. A loopback or a private address means the
+        # address of the instance. The AWS target writes the public DNS name in
+        # out/host and the kubeconfig holds the address, so compare with the
+        # address of the name too. A loopback or a private address means the
         # export is not usable, so stop before the runner check.
         server=$(awk '/^[[:space:]]+server:/{print $2; exit}' out/kubeconfig)
         server_host=${server#https://}
         server_host=${server_host%%:*}
-        echo "Cluster host: ${host} (user ${user})"
+        address=$(getent hosts "${host}" 2>/dev/null | awk '{print $1; exit}' || true)
+        echo "Cluster host: ${host} (${address}, user ${user})"
         echo "Kubeconfig server: ${server}"
-        if [ "${server_host}" != "${host}" ]; then
-          echo "the exported kubeconfig points at ${server_host}, not at ${host}" >&2
+        if [ "${server_host}" != "${host}" ] && [ "${server_host}" != "${address}" ]; then
+          echo "the exported kubeconfig points at ${server_host}, not at ${host} (${address})" >&2
           exit 1
         fi
         case "${server_host}" in
