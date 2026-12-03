@@ -89,3 +89,35 @@ func TestCloudConfigContainsEtcdSurgery(t *testing.T) {
 		t.Errorf("surgery (runcmd[%d]) must run before kubelet (runcmd[%d])", surgeryAt, kubeletAt)
 	}
 }
+
+func TestCloudConfigContainsEtcdCert(t *testing.T) {
+	runcmd, files := renderCloudConfig(t)
+
+	script, ok := files["/usr/local/bin/etcd-domain-cert.sh"]
+	if !ok {
+		t.Fatal("etcd-domain-cert.sh is not written by the cloud config")
+	}
+	if !strings.Contains(script, "/tmp/.crc-cluster-ready") {
+		t.Error("cert script does not wait for the cluster readiness marker")
+	}
+	if !strings.Contains(script, "defaultCertificate") {
+		t.Error("cert script does not wire the router default certificate")
+	}
+
+	// The cert step needs the live API, so it must run after kubelet.
+	certAt, kubeletAt := -1, -1
+	for i, cmd := range runcmd {
+		if strings.Contains(cmd, "etcd-domain-cert.sh") && certAt == -1 {
+			certAt = i
+		}
+		if strings.Contains(cmd, "systemctl enable --now kubelet") {
+			kubeletAt = i
+		}
+	}
+	if certAt == -1 {
+		t.Errorf("runcmd does not invoke the cert script, got %v", runcmd)
+	}
+	if kubeletAt == -1 || certAt < kubeletAt {
+		t.Errorf("cert wiring (runcmd[%d]) must run after kubelet (runcmd[%d])", certAt, kubeletAt)
+	}
+}

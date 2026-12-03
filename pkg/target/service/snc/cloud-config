@@ -19,6 +19,9 @@ runcmd:
   - chmod 0644 /opt/crc/pass_developer
   - echo "{{ .PublicIP }}" > /opt/crc/eip
   - chmod 0644 /opt/crc/eip
+  # Wire the domain certificate to the router once the cluster is up,
+  # completing the etcd surgery. Blocks until the cluster is ready.
+  - bash /usr/local/bin/etcd-domain-cert.sh || true
 write_files:
 - path: /home/core/.ssh/authorized_keys
   content: {{ .PubKey }}
@@ -37,5 +40,10 @@ write_files:
 - path: /usr/local/bin/etcd-domain-surgery.sh
   content: |
 {{ .EtcdSurgeryScript }}
+  owner: root:root
+  permissions: '0755'
+- path: /usr/local/bin/etcd-domain-cert.sh
+  content: |
+{{ .EtcdCertScript }}
   owner: root:root
   permissions: '0755'

@@ -41,6 +41,7 @@ type dataValues struct {
 	KubeAdminPassword string
 	DeveloperPassword string
 	EtcdSurgeryScript string
+	EtcdCertScript    string
 }
 
 type sncRequest struct {
@@ -520,6 +521,7 @@ func (r *sncRequest) userData(
 				KubeAdminPassword: args[2].(string),
 				DeveloperPassword: args[3].(string),
 				EtcdSurgeryScript: apiSNC.EtcdSurgeryScript(),
+				EtcdCertScript:    apiSNC.EtcdCertScript(),
 			}
 			rawCC, err := file.Template(data, string(cloudConfigTemplate))
 			if err != nil {

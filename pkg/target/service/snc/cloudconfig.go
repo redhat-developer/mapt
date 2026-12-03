@@ -26,12 +26,16 @@ var CloudConfigFile []byte
 //go:embed etcd-domain-surgery.sh
 var etcdSurgeryScript []byte
 
+//go:embed etcd-domain-cert.sh
+var etcdCertScript []byte
+
 // cloudConfigData carries the user supplied values plus the etcd domain
-// surgery script, rendered separately so the script itself stays a plain
-// shell file with no templating inside.
+// scripts, rendered separately so each stays a plain shell file with no
+// templating inside.
 type cloudConfigData struct {
 	DataValues
 	EtcdSurgeryScript string
+	EtcdCertScript    string
 }
 
 // indentBlock indents every non-empty line of s by width spaces, for
@@ -56,6 +60,7 @@ func CloudConfig(data DataValues) (*string, error) {
 	cc, err := file.Template(cloudConfigData{
 		DataValues:        data,
 		EtcdSurgeryScript: EtcdSurgeryScript(),
+		EtcdCertScript:    EtcdCertScript(),
 	}, templateConfig)
 	if err != nil {
 		return nil, err
@@ -69,4 +74,10 @@ func CloudConfig(data DataValues) (*string, error) {
 // cloud-config can ship the same file.
 func EtcdSurgeryScript() string {
 	return indentBlock(string(etcdSurgeryScript), 6)
+}
+
+// EtcdCertScript returns the router certificate wiring script indented
+// for embedding as a YAML block scalar.
+func EtcdCertScript() string {
+	return indentBlock(string(etcdCertScript), 6)
 }
