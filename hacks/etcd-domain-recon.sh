@@ -13,8 +13,12 @@
 #
 # These are the facts the etcd-domain-surgery cloud-config script assumes;
 # if this recon disagrees, the surgery will fall back to a normal boot.
+#
+# No errexit and no pipefail on purpose: the script reports conditions that
+# look like errors to the shell (a grep with no matches is a finding, not a
+# crash), so every exit is handled explicitly below.
 
-set -uo pipefail
+set -u
 
 DOMAIN="apps-crc.testing"
 LEN=${#DOMAIN}

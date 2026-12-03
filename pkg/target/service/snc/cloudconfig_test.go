@@ -52,29 +52,40 @@ func TestCloudConfigContainsEtcdSurgery(t *testing.T) {
 	if !ok {
 		t.Fatal("etcd-domain-surgery.sh is not written by the cloud config")
 	}
-	if !strings.Contains(script, `TARGET_DOMAIN="apps.192.0.2.10.nip.io"`) {
-		t.Errorf("surgery script does not target the rendered public IP:\n%s", script)
+	// The script is templating-free: it takes the domain as an argument so
+	// it stays a plain shell file, shellcheck-able and copyable to an
+	// instance by hand.
+	if !strings.Contains(script, `TARGET_DOMAIN="${1:-}"`) {
+		t.Errorf("surgery script does not take the target domain as an argument:\n%s", script)
+	}
+	if !strings.Contains(script, "trap restore_manifests EXIT") {
+		t.Error("surgery script does not restore the parked manifests on every exit route")
+	}
+	if !strings.Contains(script, "cluster is already running") {
+		t.Error("surgery script does not refuse to run on a booted cluster")
 	}
 	// The script must fall back to a normal boot on every failure path.
 	if got := strings.Count(script, "fail \""); got < 10 {
 		t.Errorf("surgery script has only %d fail() guards, best-effort contract broken", got)
 	}
-	if !strings.Contains(script, "restore_manifests") {
-		t.Error("surgery script does not restore the parked manifests")
-	}
 
-	// The surgery must run before kubelet starts, or the API server is up
-	// and the immutability is enforced again.
+	// The invocation must carry the rendered public IP, and must run
+	// before kubelet starts, or the API server is up and the immutability
+	// is enforced again.
+	want := `bash /usr/local/bin/etcd-domain-surgery.sh "apps.192.0.2.10.nip.io" || true`
 	surgeryAt, kubeletAt := -1, -1
 	for i, cmd := range runcmd {
-		if strings.Contains(cmd, "etcd-domain-surgery.sh") && surgeryAt == -1 {
+		if cmd == want && surgeryAt == -1 {
 			surgeryAt = i
 		}
 		if strings.Contains(cmd, "systemctl enable --now kubelet") {
 			kubeletAt = i
 		}
 	}
-	if surgeryAt == -1 || kubeletAt == -1 || surgeryAt > kubeletAt {
+	if surgeryAt == -1 {
+		t.Errorf("runcmd does not invoke the surgery script with the rendered IP, want %q, got %v", want, runcmd)
+	}
+	if kubeletAt == -1 || surgeryAt > kubeletAt {
 		t.Errorf("surgery (runcmd[%d]) must run before kubelet (runcmd[%d])", surgeryAt, kubeletAt)
 	}
 }
