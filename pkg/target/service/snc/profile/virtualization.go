@@ -110,8 +110,10 @@ func deployVirtualization(ctx *pulumi.Context, args *DeployArgs) (pulumi.Resourc
 
 	// The exclusion above removes the MachineConfigs that reboot the node today. This
 	// wait protects against a MachineConfig that a later autopilot release adds, so
-	// this profile never returns a cluster that is about to restart.
-	clusterSettled := pulumi.All(hco.ID(), args.Kubeconfig).ApplyT(
+	// this profile never returns a cluster that is about to restart. It starts after
+	// HyperConverged is Available: the autopilot creates the MachineConfigs only
+	// after that condition.
+	clusterSettled := pulumi.All(hco.ID(), args.Kubeconfig, hcoReady).ApplyT(
 		func(allArgs []interface{}) (string, error) {
 			kc := allArgs[1].(string)
 			if err := waitForClusterSettled(goCtx, kc, 40*time.Minute, 2*time.Minute); err != nil {
