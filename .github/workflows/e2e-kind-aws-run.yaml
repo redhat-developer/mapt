@@ -137,6 +137,59 @@ jobs:
           build-started-at: ${{ github.event.workflow_run.created_at }}
           build-completed-at: ${{ github.event.workflow_run.updated_at }}
 
+  report:
+    # A run that `workflow_run` starts belongs to the default branch, so its
+    # checks do not appear on the pull request. This job publishes a check on
+    # the commit of the pull request that the e2e tested.
+    name: publish-result
+    needs: [internal, external]
+    if: >-
+      always() &&
+      (needs.internal.result != 'skipped' || needs.external.result != 'skipped')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      checks: write
+      contents: read
+      statuses: write
+    steps:
+      - name: Publish the result on the commit of the pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          INTERNAL: ${{ needs.internal.result }}
+          EXTERNAL: ${{ needs.external.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ "${EXTERNAL}" != "skipped" ]; then
+            name="e2e-kind-aws (external)"
+            result="${EXTERNAL}"
+          else
+            name="e2e-kind-aws (internal)"
+            result="${INTERNAL}"
+          fi
+          case "${result}" in
+            success) conclusion=success; state=success ;;
+            cancelled) conclusion=cancelled; state=error ;;
+            *) conclusion=failure; state=failure ;;
+          esac
+          echo "publish ${name} as ${conclusion} on ${HEAD_SHA}"
+          payload=$(jq -n --arg name "${name}" --arg sha "${HEAD_SHA}" \
+            --arg conclusion "${conclusion}" --arg url "${RUN_URL}" \
+            '{name: $name, head_sha: $sha, status: "completed",
+              conclusion: $conclusion, details_url: $url,
+              output: {title: ("kind on AWS: " + $conclusion),
+                       summary: ("The workflow run " + $url + " reports " + $conclusion + ".")}}')
+          if ! printf '%s' "${payload}" | \
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/check-runs" --input - >/dev/null; then
+            # GitHub can refuse a check run for a commit of a fork. A commit
+            # status shows in the same list, so use it as the fallback.
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+              -f state="${state}" -f context="${name}" -f target_url="${RUN_URL}" >/dev/null
+          fi
+
   external:
     name: e2e-kind-aws-external
     needs: state
