@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/mapt-oss/pulumi-ibmcloud/sdk/go/ibmcloud"
@@ -27,8 +26,6 @@ import (
 	resourcesUtil "github.com/redhat-developer/mapt/pkg/util/resources"
 	"github.com/redhat-developer/mapt/pkg/util/ssh"
 )
-
-var kubeconfigURLPattern = regexp.MustCompile(`https://api\.crc\.testing:\d+`)
 
 //go:embed cloud-config
 var cloudConfigTemplate []byte
@@ -642,9 +639,8 @@ func kubeconfig(ctx *pulumi.Context, prefix *string, ip pulumi.StringOutput,
 
 	kc := pulumi.All(getKC.Stdout, ip).ApplyT(
 		func(args []interface{}) string {
-			return kubeconfigURLPattern.ReplaceAllString(
-				args[0].(string),
-				apiSNC.APIServerURL(args[1].(string), dnsSuffix))
+			return apiSNC.RewriteAPIServerURL(
+				args[0].(string), args[1].(string), dnsSuffix)
 		}).(pulumi.StringOutput)
 	return kc, nil
 }

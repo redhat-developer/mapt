@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/go-playground/validator/v10"
 	"github.com/pulumi/pulumi-aws/sdk/v7/go/aws/ec2"
@@ -466,9 +465,8 @@ func kubeconfig(ctx *pulumi.Context,
 	}
 	kubeconfig := pulumi.All(getKC.Stdout, c.Eip.PublicIp).ApplyT(
 		func(args []interface{}) string {
-			return strings.ReplaceAll(args[0].(string),
-				"https://api.crc.testing:6443",
-				apiSNC.APIServerURL(args[1].(string), dnsSuffix))
+			return apiSNC.RewriteAPIServerURL(
+				args[0].(string), args[1].(string), dnsSuffix)
 		}).(pulumi.StringOutput)
 	return kubeconfig, nil
 }

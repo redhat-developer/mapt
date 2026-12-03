@@ -2,6 +2,7 @@ package snc
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	cr "github.com/redhat-developer/mapt/pkg/provider/api/compute-request"
@@ -21,6 +22,13 @@ var (
 	// reads /opt/crc/dns-suffix (crc-org/snc#1266, merged on master and
 	// backported to the release-4.22 and release-5.0 bundle branches).
 	minDNSSuffixVersion = "v4.22"
+
+	// apiServerURLPattern matches the API server URL recorded in the
+	// kubeconfig the bundle writes. The hostname is always api.<something>,
+	// either the internal api.crc.testing or the external address
+	// ocp-cluster-ca.service derived from /opt/crc/eip. The trailing dot in
+	// the prefix keeps api-int hostnames out.
+	apiServerURLPattern = regexp.MustCompile(`https://api\.[^\s"']+:\d+`)
 
 	OutputHost           = "aosHost"
 	OutputUsername       = "aosUsername"
@@ -88,6 +96,20 @@ func ConsoleURL(ip, dnsSuffix string) string {
 // DNS suffix.
 func APIServerURL(ip, dnsSuffix string) string {
 	return fmt.Sprintf("https://api.%s.%s:6443", ip, DNSSuffixOrDefault(dnsSuffix))
+}
+
+// RewriteAPIServerURL points a kubeconfig at the externally reachable API
+// server, whatever address the bundle recorded in it.
+//
+// The bundle does not always write the same value. ocp-cluster-ca.service
+// rewrites the server to an external address of its own when /opt/crc/eip
+// exists, and until crc-org/snc#1287 it builds that address with a hardcoded
+// nip.io, ignoring the suffix the rest of the cluster was configured with.
+// Matching the URL rather than one expected spelling of it keeps the result
+// correct for every bundle, and leaves the kubeconfig untouched when the
+// bundle already got it right.
+func RewriteAPIServerURL(kubeconfig, ip, dnsSuffix string) string {
+	return apiServerURLPattern.ReplaceAllString(kubeconfig, APIServerURL(ip, dnsSuffix))
 }
 
 type SNCArgs struct {
