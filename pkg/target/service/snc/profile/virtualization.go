@@ -75,5 +75,21 @@ func deployVirtualization(ctx *pulumi.Context, args *DeployArgs) (pulumi.Resourc
 
 	ctx.Export("hcoReady", hcoReady)
 
+	// CNV installs the Virtualization platform autopilot. The autopilot can create
+	// MachineConfigs with kernel arguments, and such a change reboots the node a few
+	// minutes after HyperConverged reports Available. Wait for the machine config
+	// rollouts and for a stable bootID, so this profile returns a cluster that is not
+	// about to restart. See https://github.com/redhat-developer/mapt/issues/1003
+	clusterSettled := pulumi.All(hco.ID(), args.Kubeconfig).ApplyT(
+		func(allArgs []interface{}) (string, error) {
+			kc := allArgs[1].(string)
+			if err := waitForClusterSettled(goCtx, kc, 40*time.Minute, 2*time.Minute); err != nil {
+				return "", fmt.Errorf("waiting for the cluster to settle: %w", err)
+			}
+			return "settled", nil
+		}).(pulumi.StringOutput)
+
+	ctx.Export("clusterSettled", clusterSettled)
+
 	return hco, nil
 }
