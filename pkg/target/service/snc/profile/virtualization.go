@@ -12,6 +12,36 @@ import (
 
 const (
 	cnvNamespace = "openshift-cnv"
+
+	// autopilotDisabledResources tells the Virtualization platform autopilot to
+	// create none of the resources below.
+	//
+	// The CNV operator installs the autopilot, and the autopilot keeps the platform
+	// tuning in MachineConfigs. A MachineConfig change rolls the pool, a kernel
+	// argument change reboots the node, and SNC runs a single node, so the API
+	// server goes away with the reboot.
+	//
+	// The psi configs add the kernel argument psi=1 for the load aware descheduler.
+	// This profile installs no Kube Descheduler Operator. The autopilot 4.22 release
+	// gates both configs on the KubeDescheduler CRD, so a 4.22 cluster never gets
+	// them. The 5.0 release removed the gate on purpose, to avoid a day-2 reboot
+	// when an administrator installs the descheduler later. The 5.0 cluster then
+	// takes the kernel argument, and the node reboots minutes after HyperConverged
+	// reports Available. See https://github.com/redhat-developer/mapt/issues/1003
+	//
+	// The swap config needs a pre-provisioned swap device. SNC provides none.
+	//
+	// A consumer that needs swap or the load aware descheduler must remove the
+	// matching entry before it installs CNV.
+	autopilotDisabledResources = "platform.kubevirt.io/disabled-resources"
+
+	autopilotDisabledResourcesValue = `- kind: MachineConfig
+  name: 99-openshift-machineconfig-master-psi-karg
+- kind: MachineConfig
+  name: 99-openshift-machineconfig-worker-psi-karg
+- kind: MachineConfig
+  name: 90-worker-swap-online
+`
 )
 
 var (
@@ -54,6 +84,9 @@ func deployVirtualization(ctx *pulumi.Context, args *DeployArgs) (pulumi.Resourc
 			Metadata: &metav1.ObjectMetaArgs{
 				Name:      hcoName,
 				Namespace: pulumi.String(cnvNamespace),
+				Annotations: pulumi.StringMap{
+					autopilotDisabledResources: pulumi.String(autopilotDisabledResourcesValue),
+				},
 			},
 		},
 		args.k8sOpts()...)
@@ -75,11 +108,9 @@ func deployVirtualization(ctx *pulumi.Context, args *DeployArgs) (pulumi.Resourc
 
 	ctx.Export("hcoReady", hcoReady)
 
-	// CNV installs the Virtualization platform autopilot. The autopilot can create
-	// MachineConfigs with kernel arguments, and such a change reboots the node a few
-	// minutes after HyperConverged reports Available. Wait for the machine config
-	// rollouts and for a stable bootID, so this profile returns a cluster that is not
-	// about to restart. See https://github.com/redhat-developer/mapt/issues/1003
+	// The exclusion above removes the MachineConfigs that reboot the node today. This
+	// wait protects against a MachineConfig that a later autopilot release adds, so
+	// this profile never returns a cluster that is about to restart.
 	clusterSettled := pulumi.All(hco.ID(), args.Kubeconfig).ApplyT(
 		func(allArgs []interface{}) (string, error) {
 			kc := allArgs[1].(string)
