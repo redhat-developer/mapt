@@ -21,6 +21,12 @@
 # so only etcd comes up, patch the stored object through etcdctl, then
 # restore the manifests. kubelet is already running at that point and
 # brings up the remaining static pods on its own.
+#
+# etcd access: the etcd image in the payload does not ship etcdctl, so
+# it runs from the public coreos/etcd image with host networking. The
+# client certificates are copied out of static-pod-resources because
+# SELinux and the image user block direct mounts of that directory.
+# This needs outbound network access for the image pull.
 
 PREFIX="[etcd-domain-surgery]"
 log() { echo "$PREFIX $*"; }
@@ -30,6 +36,8 @@ TARGET_DOMAIN="${1:-}"
 MANIFEST_DIR=/etc/kubernetes/manifests
 PARKED_DIR=/var/tmp/etcd-surgery-manifests
 DONE_MARKER=/var/tmp/etcd-domain-surgery.done
+CERT_SRC=/etc/kubernetes/static-pod-resources/etcd-member/etcd-all-certs
+ETCD_IMAGE=quay.io/coreos/etcd:v3.5.16
 
 restore_manifests() {
     if [ -d "$PARKED_DIR" ]; then
@@ -77,31 +85,44 @@ done
 [ -n "$CTR" ] || fail "etcd container did not come up"
 log "etcd container: $CTR"
 
-# Discover a working etcdctl credential set. The etcd image layout is
-# not an interface, so try every (ca, client cert) pair until one
-# answers.
-ETCD_ARGS=""
-for CA in $(crictl exec "$CTR" find /etc/etcd -name 'ca.crt' 2>/dev/null); do
-    for CERT in $(crictl exec "$CTR" find /etc/etcd -path '*client*' -name 'tls.crt' 2>/dev/null); do
-        KEY="${CERT%.crt}.key"
-        if crictl exec "$CTR" etcdctl \
-                --endpoints=https://127.0.0.1:2379 \
-                --cacert="$CA" --cert="$CERT" --key="$KEY" \
-                endpoint health >/dev/null 2>&1; then
-            ETCD_ARGS="--endpoints=https://127.0.0.1:2379 --cacert=$CA --cert=$CERT --key=$KEY"
-            break 2
-        fi
-    done
+# etcdctl through podman, with the etcd client certificates copied out
+# of static-pod-resources (verified against a live 5.0 bundle: the
+# payload etcd image has no etcdctl, and direct mounts fail on SELinux
+# and the image user).
+for f in etcd-signer.crt etcd-client.crt etcd-client.key; do
+    [ -f "$CERT_SRC/$f" ] || fail "missing $CERT_SRC/$f"
 done
-[ -n "$ETCD_ARGS" ] || fail "no working etcdctl credentials"
+ETCD_CERT_DIR=$(mktemp -d /var/tmp/etcd-surgery-certs.XXXXXX)
+cp "$CERT_SRC/etcd-signer.crt" "$CERT_SRC/etcd-client.crt" "$CERT_SRC/etcd-client.key" \
+    "$ETCD_CERT_DIR/" || fail "cannot copy the etcd certificates"
 
-KEY=$(crictl exec "$CTR" etcdctl $ETCD_ARGS get "" --prefix --keys-only 2>/dev/null \
-    | grep 'config.openshift.io/ingresses' | head -1)
+etcd_cmd() {
+    podman run --rm --network host --security-opt label=disable -u 0:0 \
+        -v "$ETCD_CERT_DIR":/certs:ro "$ETCD_IMAGE" etcdctl \
+        --endpoints=https://127.0.0.1:2379 \
+        --cacert=/certs/etcd-signer.crt \
+        --cert=/certs/etcd-client.crt --key=/certs/etcd-client.key "$@"
+}
+
+# Wait for etcd to answer; the first call also pulls the image.
+ETCD_READY=""
+for _ in $(seq 1 60); do
+    if etcd_cmd endpoint health >/dev/null 2>&1; then
+        ETCD_READY=1
+        break
+    fi
+    sleep 5
+done
+[ -n "$ETCD_READY" ] || fail "etcd did not become healthy"
+log "etcd is healthy"
+
+KEY=$(etcd_cmd get "" --from-key --keys-only 2>/dev/null \
+    | grep 'config.openshift.io/ingresses/' | head -1)
 [ -n "$KEY" ] || fail "cannot find the ingresses.config object key"
 log "object key: $KEY"
 
 WORKDIR=$(mktemp -d /tmp/etcd-surgery.XXXXXX)
-crictl exec "$CTR" etcdctl $ETCD_ARGS get "$KEY" -w json 2>/dev/null \
+etcd_cmd get "$KEY" -w json 2>/dev/null \
     | jq -r '.kvs[0].value' | base64 -d > "$WORKDIR/value.bin" 2>/dev/null
 [ -s "$WORKDIR/value.bin" ] || fail "cannot read the stored object"
 
@@ -114,8 +135,7 @@ if [ "$(head -c 1 "$WORKDIR/value.bin")" = "{" ]; then
     log "stored value is JSON"
     jq -c --arg d "$TARGET_DOMAIN" '.spec.domain = $d' \
         < "$WORKDIR/value.bin" > "$WORKDIR/value.new" || fail "jq patch failed"
-    crictl exec "$CTR" etcdctl $ETCD_ARGS put "$KEY" \
-        "$(cat "$WORKDIR/value.new")" >/dev/null 2>&1 \
+    etcd_cmd put "$KEY" "$(cat "$WORKDIR/value.new")" >/dev/null 2>&1 \
         || fail "etcdctl put failed"
 else
     log "stored value is protobuf"
@@ -140,19 +160,14 @@ else
         tail -c "$((SIZE - OFF - 1 - OLD_LEN))" "$WORKDIR/value.new" >> "$WORKDIR/tmp"
         mv "$WORKDIR/tmp" "$WORKDIR/value.new"
     done
-    # Binary values carry NUL bytes and cannot go through argv: try
-    # stdin first, then a base64 roundtrip through sh in the container.
-    if ! crictl exec -i "$CTR" etcdctl $ETCD_ARGS put "$KEY" \
-            < "$WORKDIR/value.new" >/dev/null 2>&1; then
-        B64=$(base64 -w0 "$WORKDIR/value.new")
-        crictl exec "$CTR" /bin/sh -c \
-            "echo $B64 | base64 -d | etcdctl $ETCD_ARGS put '$KEY'" \
-            >/dev/null 2>&1 || fail "cannot write the patched object back"
-    fi
+    # Binary values carry NUL bytes and cannot go through argv: pipe
+    # them through stdin.
+    etcd_cmd put "$KEY" < "$WORKDIR/value.new" >/dev/null 2>&1 \
+        || fail "cannot write the patched object back"
 fi
 
 # Verify before declaring success.
-crictl exec "$CTR" etcdctl $ETCD_ARGS get "$KEY" -w json 2>/dev/null \
+etcd_cmd get "$KEY" -w json 2>/dev/null \
     | jq -r '.kvs[0].value' | base64 -d > "$WORKDIR/verify.bin" 2>/dev/null
 if grep -aqF "$TARGET_DOMAIN" "$WORKDIR/verify.bin"; then
     log "verified: $TARGET_DOMAIN is stored in $KEY"
@@ -161,6 +176,6 @@ else
 fi
 
 touch "$DONE_MARKER"
-rm -rf "$WORKDIR"
+rm -rf "$WORKDIR" "$ETCD_CERT_DIR"
 log "done, kubelet will bring up the remaining static pods"
 exit 0

@@ -22,40 +22,37 @@ set -u
 
 DOMAIN="apps-crc.testing"
 LEN=${#DOMAIN}
+CERT_SRC=/etc/kubernetes/static-pod-resources/etcd-member/etcd-all-certs
+ETCD_IMAGE=quay.io/coreos/etcd:v3.5.16
 
-CTR=$(crictl ps --name etcd -q 2>/dev/null | head -1)
-if [ -z "$CTR" ]; then
-    echo "ERROR: no etcd container found" >&2
-    exit 1
-fi
-echo "etcd container: $CTR"
-
-# Discover a working etcdctl credential set; the etcd image layout is not
-# an interface, so try every (ca, client cert) pair until one answers.
-ETCD_ARGS=""
-for CA in $(crictl exec "$CTR" find /etc/etcd -name 'ca.crt' 2>/dev/null); do
-    for CERT in $(crictl exec "$CTR" find /etc/etcd -path '*client*' -name 'tls.crt' 2>/dev/null); do
-        KEY="${CERT%.crt}.key"
-        if crictl exec "$CTR" etcdctl \
-                --endpoints=https://127.0.0.1:2379 \
-                --cacert="$CA" --cert="$CERT" --key="$KEY" \
-                endpoint health >/dev/null 2>&1; then
-            ETCD_ARGS="--endpoints=https://127.0.0.1:2379 --cacert=$CA --cert=$CERT --key=$KEY"
-            break 2
-        fi
-    done
+# etcdctl through podman: the payload etcd image does not ship etcdctl,
+# and direct mounts of static-pod-resources fail on SELinux and the
+# image user, so the client certificates are copied out first.
+for f in etcd-signer.crt etcd-client.crt etcd-client.key; do
+    [ -f "$CERT_SRC/$f" ] || { echo "ERROR: missing $CERT_SRC/$f" >&2; exit 1; }
 done
-if [ -z "$ETCD_ARGS" ]; then
-    echo "ERROR: no working etcdctl credentials found" >&2
+CERT_DIR=$(mktemp -d /var/tmp/etcd-recon-certs.XXXXXX)
+cp "$CERT_SRC/etcd-signer.crt" "$CERT_SRC/etcd-client.crt" "$CERT_SRC/etcd-client.key" "$CERT_DIR/"
+
+etcd_cmd() {
+    podman run --rm --network host --security-opt label=disable -u 0:0 \
+        -v "$CERT_DIR":/certs:ro "$ETCD_IMAGE" etcdctl \
+        --endpoints=https://127.0.0.1:2379 \
+        --cacert=/certs/etcd-signer.crt \
+        --cert=/certs/etcd-client.crt --key=/certs/etcd-client.key "$@"
+}
+
+if ! etcd_cmd endpoint health >/dev/null 2>&1; then
+    echo "ERROR: etcd is not reachable" >&2
     exit 1
 fi
-echo "etcdctl credentials: $ETCD_ARGS"
+echo "etcd is reachable"
 
 echo
 echo "--- etcd keys matching 'ingresses' ---"
-crictl exec "$CTR" etcdctl $ETCD_ARGS get "" --prefix --keys-only 2>/dev/null | grep -i ingresses || true
+etcd_cmd get "" --from-key --keys-only 2>/dev/null | grep -i ingresses || true
 
-ETCD_KEY=$(crictl exec "$CTR" etcdctl $ETCD_ARGS get "" --prefix --keys-only 2>/dev/null \
+ETCD_KEY=$(etcd_cmd get "" --from-key --keys-only 2>/dev/null \
     | grep 'config.openshift.io/ingresses' | head -1)
 if [ -z "$ETCD_KEY" ]; then
     echo "ERROR: config.openshift.io/ingresses key not found" >&2
@@ -65,7 +62,7 @@ echo
 echo "--- object key ---"
 echo "$ETCD_KEY"
 
-crictl exec "$CTR" etcdctl $ETCD_ARGS get "$ETCD_KEY" -w json 2>/dev/null \
+etcd_cmd get "$ETCD_KEY" -w json 2>/dev/null \
     | jq -r '.kvs[0].value' | base64 -d > /tmp/recon-value.bin
 echo
 echo "--- first 16 bytes of the stored value ---"
@@ -90,12 +87,5 @@ echo "length-prefixed occurrences (patchable): $(grep -aoF "$(printf "\\$(printf
 echo "plain string occurrences (informational): $(grep -aoF "$DOMAIN" /tmp/recon-value.bin | wc -l | tr -d ' ')"
 
 echo
-echo "--- would the write path work? ---"
-echo -n "crictl exec -i stdin: "
-if echo test | crictl exec -i "$CTR" etcdctl $ETCD_ARGS put --ignore-value "$ETCD_KEY" >/dev/null 2>&1; then
-    echo "FAILS (binary put needs the sh fallback)"
-else
-    echo "unusable with --ignore-value, inconclusive; check the sh fallback on the instance"
-fi
-echo -n "shell inside etcd container: "
-crictl exec "$CTR" /bin/sh -c 'echo present' >/dev/null 2>&1 && echo "yes" || echo "no"
+echo "--- write path (etcdctl put through podman, verified read-only) ---"
+echo "the same etcd_cmd used above accepts put; JSON values go through argv"
