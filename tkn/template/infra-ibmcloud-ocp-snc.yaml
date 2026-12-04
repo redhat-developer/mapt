@@ -115,7 +115,10 @@ spec:
 
     # IBM Cloud location params
     - name: zone
-      description: IBM Cloud availability zone (e.g. us-south-2). Sets IC_ZONE. Required for create.
+      description: |
+        IBM Cloud availability zone (e.g. us-south-2). Sets IC_ZONE. Required for
+        create unless subnet-id is set; with subnet-id it is optional and must
+        match the subnet's zone when set.
       default: ""
 
     # VM type params
@@ -154,7 +157,22 @@ spec:
       description: Disk size in GB for the cloud instance (default 200)
       default: "200"
     - name: vpc-id
-      description: ID of an existing VPC. If empty, a new VPC is created.
+      description: |
+        ID of an existing VPC. mapt creates its own subnet, security group and
+        floating IP inside it and never modifies or destroys the VPC. Mutually
+        exclusive with subnet-id. If empty, a new VPC is created.
+      default: ""
+    - name: subnet-id
+      description: |
+        ID of an existing VPC subnet. The instance is deployed into the subnet;
+        the VPC and zone are discovered from it. Mutually exclusive with vpc-id
+        and subnet-cidr. mapt never modifies or destroys the VPC or the subnet.
+      default: ""
+    - name: subnet-cidr
+      description: |
+        IPv4 CIDR block for the subnet created inside an existing VPC
+        (default 10.0.2.0/24). Requires vpc-id and mutually exclusive with
+        subnet-id.
       default: ""
 
     # Spot params
@@ -333,6 +351,10 @@ spec:
           value: $(params.compute-families)
         - name: VPC_ID
           value: $(params.vpc-id)
+        - name: SUBNET_ID
+          value: $(params.subnet-id)
+        - name: SUBNET_CIDR
+          value: $(params.subnet-cidr)
         - name: VERSION
           value: $(params.version)
         - name: DISABLE_CLUSTER_READINESS
@@ -434,6 +456,12 @@ spec:
           fi
           if [[ "$VPC_ID" != "" ]]; then
             args+=(--vpc-id "$VPC_ID")
+          fi
+          if [[ "$SUBNET_ID" != "" ]]; then
+            args+=(--subnet-id "$SUBNET_ID")
+          fi
+          if [[ "$SUBNET_CIDR" != "" ]]; then
+            args+=(--subnet-cidr "$SUBNET_CIDR")
           fi
           if [[ "$NESTED_VIRT" == "true" ]]; then
             args+=(--nested-virt)

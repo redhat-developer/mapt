@@ -49,6 +49,7 @@ type GaudiArgs struct {
 	Prefix         string
 	VpcID          string
 	SubnetID       string
+	SubnetCIDR     string
 	OtelAppCode    string
 	OtelAuthToken  string
 	OtelEndpoint   string
@@ -62,6 +63,7 @@ type gaudiRequest struct {
 	zone           *string
 	vpcID          *string
 	subnetID       *string
+	subnetCIDR     *string
 	otelAppCode    string
 	otelAuthToken  string
 	otelEndpoint   string
@@ -81,18 +83,23 @@ func New(ctx *mc.ContextArgs, args *GaudiArgs) error {
 	var zone *string
 	var vpcID *string
 	var subnetID *string
+	var subnetCIDR *string
 	if args.VpcID != "" {
 		v := args.VpcID
 		vpcID = &v
 	}
-	if args.SubnetID != "" {
-		s := strings.TrimSpace(args.SubnetID)
-		if s == "" {
-			return fmt.Errorf("--subnet-id must not be blank")
-		}
+	if s := strings.TrimSpace(args.SubnetID); s != "" {
 		subnetID = &s
 	}
-	if vpcID == nil && subnetID == nil {
+	if c := strings.TrimSpace(args.SubnetCIDR); c != "" {
+		subnetCIDR = &c
+	}
+	// Zone comes from IC_ZONE, except in subnet mode where it is discovered
+	// from the subnet; a set IC_ZONE is then validated against the subnet's
+	// zone in network.New.
+	if subnetID != nil {
+		zone = ibmcloudProvider.ZoneIfSet()
+	} else {
 		z, err := ibmcloudProvider.Zone()
 		if err != nil {
 			return err
@@ -106,6 +113,7 @@ func New(ctx *mc.ContextArgs, args *GaudiArgs) error {
 		zone:           zone,
 		vpcID:          vpcID,
 		subnetID:       subnetID,
+		subnetCIDR:     subnetCIDR,
 		otelAppCode:    args.OtelAppCode,
 		otelAuthToken:  args.OtelAuthToken,
 		otelEndpoint:   args.OtelEndpoint,
@@ -138,27 +146,33 @@ func Destroy(mCtxArgs *mc.ContextArgs) (err error) {
 }
 
 func (r *gaudiRequest) deploy(ctx *pulumi.Context) error {
-	if r.subnetID != nil {
-		return r.deployWithExistingSubnet(ctx)
-	}
-	zone := *r.zone
-	rg, err := ibmcloud.NewResourceGroup(
-		ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackGaudi, "rg"),
-		&ibmcloud.ResourceGroupArgs{
-			Name: pulumi.String(r.mCtx.ProjectName()),
-		})
-	if err != nil {
-		return err
+	// r.zone is nil in subnet mode; the zone is then discovered from the
+	// subnet. Consumers use the resolved n.Zone instead of the raw IC_ZONE.
+	// In subnet mode no resource group is created: the security group and
+	// floating IP land in the account default resource group.
+	var rg *ibmcloud.ResourceGroup
+	if r.subnetID == nil {
+		var err error
+		rg, err = ibmcloud.NewResourceGroup(
+			ctx,
+			resourcesUtil.GetResourceName(*r.prefix, stackGaudi, "rg"),
+			&ibmcloud.ResourceGroupArgs{
+				Name: pulumi.String(r.mCtx.ProjectName()),
+			})
+		if err != nil {
+			return err
+		}
 	}
 	n, err := network.New(ctx,
 		&network.NetworkArgs{
 			Prefix:      *r.prefix,
-			Zone:        &zone,
+			Zone:        r.zone,
 			RG:          rg,
 			ComponentID: stackGaudi,
 			Name:        fmt.Sprintf("%s-%s", *r.prefix, r.mCtx.ProjectName()),
 			VpcID:       r.vpcID,
+			SubnetID:    r.subnetID,
+			SubnetCIDR:  r.subnetCIDR,
 		})
 	if err != nil {
 		return err
@@ -176,19 +190,21 @@ func (r *gaudiRequest) deploy(ctx *pulumi.Context) error {
 		return err
 	}
 	instanceArgs := &ibmcloud.IsInstanceArgs{
-		Name:          pulumi.String(r.mCtx.ProjectName()),
-		Image:         pulumi.String(*imageId),
-		Profile:       pulumi.String(defaultProfile),
-		Vpc:           n.VPCID,
-		Zone:          pulumi.String(zone),
-		ResourceGroup: rg.ID(),
-		Keys:          pulumi.StringArray{pik.ID()},
+		Name:    pulumi.String(r.mCtx.ProjectName()),
+		Image:   pulumi.String(*imageId),
+		Profile: pulumi.String(defaultProfile),
+		Vpc:     n.VPCID,
+		Zone:    n.Zone,
+		Keys:    pulumi.StringArray{pik.ID()},
 		PrimaryNetworkInterface: &ibmcloud.IsInstancePrimaryNetworkInterfaceArgs{
-			Subnet: n.Subnet.ID(),
+			Subnet: n.SubnetID,
 			SecurityGroups: pulumi.StringArray{
 				n.SecurityGroup.ID(),
 			},
 		},
+	}
+	if rg != nil {
+		instanceArgs.ResourceGroup = rg.ID()
 	}
 	ud, err := gaudiUserData(r.otelArgs())
 	if err != nil {
@@ -238,103 +254,6 @@ func (r *gaudiRequest) deploy(ctx *pulumi.Context) error {
 	return err
 }
 
-func (r *gaudiRequest) deployWithExistingSubnet(ctx *pulumi.Context) error {
-	subnetInfo, err := ibmcloud.LookupIsSubnet(ctx, &ibmcloud.LookupIsSubnetArgs{
-		Identifier: r.subnetID,
-	})
-	if err != nil {
-		return err
-	}
-	name := fmt.Sprintf("%s-%s", *r.prefix, r.mCtx.ProjectName())
-	sg, err := network.NewSecurityGroupWithSSH(ctx, &network.SecurityGroupArgs{
-		Prefix:      *r.prefix,
-		ComponentID: stackGaudi,
-		Name:        name,
-		VPC:         pulumi.String(subnetInfo.Vpc),
-	})
-	if err != nil {
-		return err
-	}
-	fip, err := network.NewFloatingIP(ctx, &network.FloatingIPArgs{
-		Prefix:      *r.prefix,
-		ComponentID: stackGaudi,
-		Name:        name,
-		Zone:        pulumi.String(subnetInfo.Zone),
-	})
-	if err != nil {
-		return err
-	}
-	pk, pik, err := isKey(ctx, r.mCtx, *r.prefix, stackGaudi, nil)
-	if err != nil {
-		return err
-	}
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputUserPrivateKey), pk.PrivateKeyPem)
-	imageId, err := icdata.GetVPCImage(&icdata.VPCImageArgs{
-		Name: defaultImage,
-		Arch: icdata.VPC_ARCH_X86_64,
-	})
-	if err != nil {
-		return err
-	}
-	instanceArgs := &ibmcloud.IsInstanceArgs{
-		Name:    pulumi.String(r.mCtx.ProjectName()),
-		Image:   pulumi.String(*imageId),
-		Profile: pulumi.String(defaultProfile),
-		Vpc:     pulumi.String(subnetInfo.Vpc),
-		Zone:    pulumi.String(subnetInfo.Zone),
-		Keys:    pulumi.StringArray{pik.ID()},
-		PrimaryNetworkInterface: &ibmcloud.IsInstancePrimaryNetworkInterfaceArgs{
-			Subnet:         pulumi.String(*r.subnetID),
-			SecurityGroups: pulumi.StringArray{sg.ID()},
-		},
-	}
-	ud, err := gaudiUserData(r.otelArgs())
-	if err != nil {
-		return fmt.Errorf("failed to render user data: %w", err)
-	}
-	if ud != "" {
-		instanceArgs.UserData = pulumi.StringPtr(ud)
-	}
-	i, err := ibmcloud.NewIsInstance(ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackGaudi, "is"),
-		instanceArgs)
-	if err != nil {
-		return err
-	}
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputUsername), pulumi.String(defaultUser))
-	_, err = ibmcloud.NewIsInstanceNetworkInterfaceFloatingIp(ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackGaudi, "fipassoc"),
-		&ibmcloud.IsInstanceNetworkInterfaceFloatingIpArgs{
-			FloatingIp: fip.ID(),
-			Instance:   i.ID(),
-			NetworkInterface: i.PrimaryNetworkInterface.ApplyT(
-				func(pni ibmcloud.IsInstancePrimaryNetworkInterface) string {
-					return *pni.Id
-				},
-			).(pulumi.StringOutput),
-		})
-	if err != nil {
-		return err
-	}
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputHost), fip.Address)
-	_, err = remote.NewCommand(ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackGaudi, "readiness-cmd"),
-		&remote.CommandArgs{
-			Connection: remote.ConnectionArgs{
-				Host:           fip.Address,
-				User:           pulumi.String(defaultUser),
-				PrivateKey:     pk.PrivateKeyOpenssh,
-				DialErrorLimit: pulumi.Int(-1),
-			},
-			Create: pulumi.String(command.CommandPing),
-			Update: pulumi.String(command.CommandPing),
-		}, pulumi.Timeouts(
-			&pulumi.CustomTimeouts{
-				Create: command.RemoteTimeout,
-				Update: command.RemoteTimeout}),
-		pulumi.DependsOn([]pulumi.Resource{i}))
-	return err
-}
 
 func (r *gaudiRequest) otelArgs() *otelcol.OtelcolArgs {
 	if r.otelAppCode == "" || r.otelAuthToken == "" || r.otelIndex == "" {

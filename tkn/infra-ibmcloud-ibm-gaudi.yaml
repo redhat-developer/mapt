@@ -97,12 +97,30 @@ spec:
         This should either be passed the value of `$(context.pipelineRun.uid)`
         or `$(context.taskRun.uid)` depending on the value of `ownerKind`.
 
-    # Gaudi params
+    # Network params
+    - name: vpc-id
+      description: |
+        ID of an existing VPC. mapt creates its own subnet, security group and
+        floating IP inside it and never modifies or destroys the VPC. Mutually
+        exclusive with subnet-id. If empty, a new VPC is created.
+      default: ""
     - name: subnet-id
-      description: ID of an existing VPC subnet. If empty, a new VPC with subnet and public gateway is auto-provisioned.
+      description: |
+        ID of an existing VPC subnet. The instance is deployed into the subnet;
+        the VPC and zone are discovered from it. Mutually exclusive with vpc-id
+        and subnet-cidr. mapt never modifies or destroys the VPC or the subnet.
+      default: ""
+    - name: subnet-cidr
+      description: |
+        IPv4 CIDR block for the subnet created inside an existing VPC
+        (default 10.0.2.0/24). Requires vpc-id and mutually exclusive with
+        subnet-id.
       default: ""
     - name: zone
-      description: IBM Cloud availability zone (e.g. us-east-1). Only required when subnet-id is not set.
+      description: |
+        IBM Cloud availability zone (e.g. us-east-1). Sets IC_ZONE. Required for
+        create unless subnet-id is set; with subnet-id it is optional and must
+        match the subnet's zone when set.
       default: ""
     # Metadata params
     - name: tags
@@ -152,6 +170,30 @@ spec:
       env:
         - name: HOME
           value: /opt/mapt/run
+        - name: OPERATION
+          value: $(params.operation)
+        - name: DEBUG
+          value: $(params.debug)
+        - name: ID
+          value: $(params.id)
+        - name: ZONE
+          value: $(params.zone)
+        - name: OWNER_NAME
+          value: $(params.ownerName)
+        - name: OWNER_UID
+          value: $(params.ownerUid)
+        - name: VPC_ID
+          value: $(params.vpc-id)
+        - name: SUBNET_ID
+          value: $(params.subnet-id)
+        - name: SUBNET_CIDR
+          value: $(params.subnet-cidr)
+        - name: TAGS
+          value: $(params.tags)
+        - name: KEEP_STATE
+          value: $(params.keep-state)
+        - name: FORCE_DESTROY
+          value: $(params.force-destroy)
       volumeMounts:
         - name: ibmcloud-credentials
           mountPath: /opt/ibmcloud-credentials
@@ -160,7 +202,7 @@ spec:
         - name: host-info
           mountPath: /opt/host-info
       script: |
-        #!/bin/sh
+        #!/bin/bash
 
         set -euo pipefail
 
@@ -189,12 +231,12 @@ spec:
         OTEL_APP_CODE=$(cat /opt/otel-credentials/app-code 2>/dev/null || true)
         OTEL_EXTRA_ATTRS=$(cat /opt/otel-credentials/extra-attrs 2>/dev/null || true)
 
-        if [[ "$(params.zone)" != "" ]]; then
-          export IC_ZONE="$(params.zone)"
+        if [[ "$ZONE" != "" ]]; then
+          export IC_ZONE="$ZONE"
         fi
 
         # If debug add verbosity and print masked credentials
-        if [[ "$(params.debug)" == "true" ]]; then
+        if [[ "$DEBUG" == "true" ]]; then
           echo "IBMCLOUD_API_KEY=$(mask_credential "$IBMCLOUD_API_KEY")"
           echo "IC_REGION=$IC_REGION"
           echo "IC_ZONE=${IC_ZONE:-}"
@@ -204,54 +246,65 @@ spec:
           set -xeuo pipefail
         fi
 
-        if [[ "$(params.operation)" == "create"  ]]; then
-          if [[ "$(params.ownerName)" == "" || "$(params.ownerUid)" == "" ]]; then
+        if [[ "$OPERATION" == "create" ]]; then
+          if [[ "$OWNER_NAME" == "" || "$OWNER_UID" == "" ]]; then
             echo "Parameter ownerName and ownerUid is recommended when creating instance"
           fi
         fi
 
-        # Run mapt
-        cmd="mapt ibmcloud ibm-gaudi $(params.operation) "
-        cmd+="--project-name mapt-ibm-gaudi-$(params.id) "
-        cmd+="--backed-url s3://${BUCKET}/mapt/ibm-gaudi/$(params.id) "
+        # Run mapt. Parameters reach the script through environment variables -
+        # never interpolated into the shell source - and are expanded as quoted
+        # array elements, so their values cannot execute as shell syntax.
+        args=(ibmcloud ibm-gaudi "$OPERATION"
+          --project-name "mapt-ibm-gaudi-$ID"
+          --backed-url "s3://${BUCKET}/mapt/ibm-gaudi/$ID"
+        )
 
-        if [[ "$(params.debug)" == "true" ]]; then
-          cmd+="--debug "
+        if [[ "$DEBUG" == "true" ]]; then
+          args+=(--debug)
         fi
 
-        if [[ "$(params.operation)" == "create" ]]; then
-          cmd+="--conn-details-output /opt/host-info "
-          if [[ "$(params.subnet-id)" != "" ]]; then
-            cmd+="--subnet-id '$(params.subnet-id)' "
+        if [[ "$OPERATION" == "create" ]]; then
+          args+=(--conn-details-output /opt/host-info)
+          if [[ "$VPC_ID" != "" ]]; then
+            args+=(--vpc-id "$VPC_ID")
+          fi
+          if [[ "$SUBNET_ID" != "" ]]; then
+            args+=(--subnet-id "$SUBNET_ID")
+          fi
+          if [[ "$SUBNET_CIDR" != "" ]]; then
+            args+=(--subnet-cidr "$SUBNET_CIDR")
           fi
           if [[ "${OTEL_APP_CODE}" != "" ]]; then
-            cmd+="--otel-app-code '${OTEL_APP_CODE}' "
+            args+=(--otel-app-code "$OTEL_APP_CODE")
           fi
           if [[ "${OTEL_AUTH_TOKEN}" != "" ]]; then
-            cmd+="--otel-auth-token '${OTEL_AUTH_TOKEN}' "
+            args+=(--otel-auth-token "$OTEL_AUTH_TOKEN")
           fi
           if [[ "${OTEL_ENDPOINT}" != "" ]]; then
-            cmd+="--otel-endpoint '${OTEL_ENDPOINT}' "
+            args+=(--otel-endpoint "$OTEL_ENDPOINT")
           fi
           if [[ "${OTEL_INDEX}" != "" ]]; then
-            cmd+="--otel-index '${OTEL_INDEX}' "
+            args+=(--otel-index "$OTEL_INDEX")
           fi
           if [[ "${OTEL_EXTRA_ATTRS}" != "" ]]; then
-            cmd+="--otel-extra-attrs '${OTEL_EXTRA_ATTRS}' "
+            args+=(--otel-extra-attrs "$OTEL_EXTRA_ATTRS")
           fi
-          cmd+="--tags '$(params.tags)' "
-        fi
-
-        if [[ "$(params.operation)" == "destroy" ]]; then
-          if [[ "$(params.keep-state)" == "true" ]]; then
-            cmd+="--keep-state "
-          fi
-          if [[ "$(params.force-destroy)" == "true" ]]; then
-            cmd+="--force-destroy "
+          if [[ "$TAGS" != "" ]]; then
+            args+=(--tags "$TAGS")
           fi
         fi
 
-        eval "${cmd}"
+        if [[ "$OPERATION" == "destroy" ]]; then
+          if [[ "$KEEP_STATE" == "true" ]]; then
+            args+=(--keep-state)
+          fi
+          if [[ "$FORCE_DESTROY" == "true" ]]; then
+            args+=(--force-destroy)
+          fi
+        fi
+
+        mapt "${args[@]}"
 
       resources:
         requests:

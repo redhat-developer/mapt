@@ -46,6 +46,18 @@ func (a *IBMCloud) Zone() (*string, error) {
 	return nil, fmt.Errorf("missing default value for IBM Cloud Region: IC_ZONE")
 }
 
+// ZoneIfSet returns the zone from the IC_ZONE environment variable, or nil
+// when it is unset. Unlike Zone it does not error, so callers that deploy
+// into an existing subnet — where the zone is discovered from the subnet —
+// can still pass an explicitly set IC_ZONE for a consistency check.
+func (a *IBMCloud) ZoneIfSet() *string {
+	hp := os.Getenv("IC_ZONE")
+	if len(hp) > 0 {
+		return &hp
+	}
+	return nil
+}
+
 func Provider() *IBMCloud {
 	return &IBMCloud{}
 }

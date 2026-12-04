@@ -6,6 +6,7 @@ import (
 	"github.com/redhat-developer/mapt/cmd/mapt/cmd/params"
 	maptContext "github.com/redhat-developer/mapt/pkg/manager/context"
 	"github.com/redhat-developer/mapt/pkg/provider/ibmcloud/action/kind"
+	"github.com/redhat-developer/mapt/pkg/provider/ibmcloud/modules/network"
 	kindApi "github.com/redhat-developer/mapt/pkg/target/service/kind"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -38,6 +39,12 @@ func createKind() *cobra.Command {
 			if err := viper.BindPFlags(cmd.Flags()); err != nil {
 				return err
 			}
+			if err := network.ValidateNetworkMode(
+				viper.GetString(params.VpcID),
+				viper.GetString(params.SubnetID),
+				viper.GetString(params.SubnetCIDR)); err != nil {
+				return err
+			}
 
 			var extraPortMappings []kindApi.PortMapping
 			extraPortMappingsStr := viper.GetString(params.KindExtraPortMappings)
@@ -65,6 +72,8 @@ func createKind() *cobra.Command {
 					Spot:              params.SpotArgs(),
 					ExtraPortMappings: extraPortMappings,
 					VpcID:             params.NetworkVpcID(),
+					SubnetID:          params.NetworkSubnetID(),
+					SubnetCIDR:        params.NetworkSubnetCIDR(),
 				}); err != nil {
 				return err
 			}
@@ -76,7 +85,9 @@ func createKind() *cobra.Command {
 	flagSet.StringP(params.KindK8SVersion, "", params.KindK8SVersionDefault, params.KindK8SVersionDesc)
 	flagSet.StringP(params.KindExtraPortMappings, "", "", params.KindExtraPortMappingsDesc)
 	flagSet.StringToStringP(params.Tags, "", nil, params.TagsDesc)
-	flagSet.StringP(params.VpcID, "", "", params.VpcIDDesc)
+	flagSet.StringP(params.VpcID, "", "", params.VpcIDIbmCloudDesc)
+	flagSet.StringP(params.SubnetID, "", "", params.SubnetIDIbmCloudDesc)
+	flagSet.StringP(params.SubnetCIDR, "", "", params.SubnetCIDRDesc)
 	params.AddSpotFlags(flagSet)
 	params.AddComputeRequestFlags(flagSet)
 	c.PersistentFlags().AddFlagSet(flagSet)

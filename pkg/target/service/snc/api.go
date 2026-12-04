@@ -56,6 +56,14 @@ type SNCArgs struct {
 	// VpcID, when non-empty, reuses an existing IBM Cloud VPC instead of
 	// creating a new one. A new subnet is still provisioned inside it.
 	VpcID string
+	// SubnetID, when non-empty, deploys into an existing IBM Cloud VPC subnet
+	// instead of provisioning a VPC and subnet. The VPC and zone are
+	// discovered from the subnet; IC_ZONE is optional when set.
+	SubnetID string
+	// SubnetCIDR, when non-empty, overrides the default subnet CIDR
+	// (10.0.2.0/24) of the subnet created inside an existing VPC. It
+	// requires VpcID and cannot be combined with SubnetID.
+	SubnetCIDR string
 }
 
 type SNCResults struct {

@@ -4,6 +4,7 @@ import (
 	params "github.com/redhat-developer/mapt/cmd/mapt/cmd/params"
 	maptContext "github.com/redhat-developer/mapt/pkg/manager/context"
 	openshiftsnc "github.com/redhat-developer/mapt/pkg/provider/ibmcloud/action/snc"
+	"github.com/redhat-developer/mapt/pkg/provider/ibmcloud/modules/network"
 	sncApi "github.com/redhat-developer/mapt/pkg/target/service/snc"
 	"github.com/redhat-developer/mapt/pkg/target/service/snc/profile"
 	"github.com/spf13/cobra"
@@ -63,6 +64,12 @@ func createSNC() *cobra.Command {
 			if err := viper.BindPFlags(cmd.InheritedFlags()); err != nil {
 				return err
 			}
+			if err := network.ValidateNetworkMode(
+				viper.GetString(params.VpcID),
+				viper.GetString(params.SubnetID),
+				viper.GetString(params.SubnetCIDR)); err != nil {
+				return err
+			}
 			profiles := viper.GetStringSlice(sncProfile)
 			computeReq := params.ComputeRequestArgs()
 			if profile.RequireNestedVirt(profiles) {
@@ -98,6 +105,8 @@ func createSNC() *cobra.Command {
 					OperatorChannels:        viper.GetStringMapString(operatorChannel),
 					CatalogSources:          viper.GetStringMapString(catalogSource),
 					VpcID:                   viper.GetString(params.VpcID),
+					SubnetID:               viper.GetString(params.SubnetID),
+					SubnetCIDR:             viper.GetString(params.SubnetCIDR),
 				}); err != nil {
 				return err
 			}
@@ -113,7 +122,9 @@ func createSNC() *cobra.Command {
 	flagSet.StringSliceP(sncProfile, "", []string{}, sncProfileDesc)
 	flagSet.StringToStringP(operatorChannel, "", nil, operatorChannelDesc)
 	flagSet.StringToStringP(catalogSource, "", nil, catalogSourceDesc)
-	flagSet.StringP(params.VpcID, "", "", params.VpcIDDesc)
+	flagSet.StringP(params.VpcID, "", "", params.VpcIDIbmCloudDesc)
+	flagSet.StringP(params.SubnetID, "", "", params.SubnetIDIbmCloudDesc)
+	flagSet.StringP(params.SubnetCIDR, "", "", params.SubnetCIDRDesc)
 	params.AddComputeRequestFlags(flagSet)
 	params.AddSpotFlags(flagSet)
 	c.PersistentFlags().AddFlagSet(flagSet)

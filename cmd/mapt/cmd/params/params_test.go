@@ -167,3 +167,22 @@ func TestReadJITConfigRejects(t *testing.T) {
 		}
 	})
 }
+
+func TestNetworkSubnetFlagGetters(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	if NetworkVpcID() != nil || NetworkSubnetID() != nil || NetworkSubnetCIDR() != nil {
+		t.Fatal("network flag getters must return nil when the flags are unset")
+	}
+	viper.Set(VpcID, "r006-1a2b3c4d")
+	viper.Set(SubnetID, "0717-abc123")
+	viper.Set(SubnetCIDR, "10.10.2.0/24")
+	if got := *NetworkVpcID(); got != "r006-1a2b3c4d" {
+		t.Errorf("NetworkVpcID() = %q; want %q", got, "r006-1a2b3c4d")
+	}
+	if got := *NetworkSubnetID(); got != "0717-abc123" {
+		t.Errorf("NetworkSubnetID() = %q; want %q", got, "0717-abc123")
+	}
+	if got := *NetworkSubnetCIDR(); got != "10.10.2.0/24" {
+		t.Errorf("NetworkSubnetCIDR() = %q; want %q", got, "10.10.2.0/24")
+	}
+}

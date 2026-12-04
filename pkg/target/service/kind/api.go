@@ -45,6 +45,14 @@ type KindArgs struct {
 	ServiceEndpoints  []string
 	ExtraPortMappings []PortMapping
 	VpcID             *string
+	// SubnetID, when set, deploys into an existing IBM Cloud VPC subnet
+	// instead of provisioning a VPC and subnet. The VPC and zone are
+	// discovered from the subnet; IC_ZONE is optional when set.
+	SubnetID *string
+	// SubnetCIDR, when set, overrides the default subnet CIDR (10.0.2.0/24)
+	// of the subnet created inside an existing VPC. It requires VpcID and
+	// cannot be combined with SubnetID.
+	SubnetCIDR *string
 }
 
 type KindResults struct {

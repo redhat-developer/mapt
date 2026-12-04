@@ -53,9 +53,14 @@ type ZArgs struct {
 	// A new subnet is still provisioned inside the VPC.
 	VpcID string
 	// SubnetID, when set, deploys the instance into an existing VPC subnet
-	// instead of provisioning a new VPC and subnet. IC_ZONE is not required
-	// when this field is provided.
+	// instead of provisioning a new VPC and subnet. The VPC and zone are
+	// discovered from the subnet; IC_ZONE is not required when this field is
+	// provided (when set, it must match the subnet's zone).
 	SubnetID string
+	// SubnetCIDR, when set, overrides the default subnet CIDR (10.0.2.0/24)
+	// of the subnet created inside an existing VPC. It requires VpcID and
+	// cannot be combined with SubnetID.
+	SubnetCIDR string
 	// Instance sizing
 	Profile  string
 	DiskSize int
@@ -75,6 +80,7 @@ type zRequest struct {
 	zone             *string
 	vpcID            *string
 	subnetID         *string
+	subnetCIDR       *string
 	profile          string
 	diskSize         int
 	otelAppCode      string
@@ -101,18 +107,23 @@ func New(ctx *mc.ContextArgs, args *ZArgs) error {
 	var zone *string
 	var vpcID *string
 	var subnetID *string
+	var subnetCIDR *string
 	if args.VpcID != "" {
 		v := args.VpcID
 		vpcID = &v
 	}
-	if args.SubnetID != "" {
-		s := strings.TrimSpace(args.SubnetID)
-		if s == "" {
-			return fmt.Errorf("--subnet-id must not be blank")
-		}
+	if s := strings.TrimSpace(args.SubnetID); s != "" {
 		subnetID = &s
 	}
-	if vpcID == nil && subnetID == nil {
+	if c := strings.TrimSpace(args.SubnetCIDR); c != "" {
+		subnetCIDR = &c
+	}
+	// Zone comes from IC_ZONE, except in subnet mode where it is discovered
+	// from the subnet; a set IC_ZONE is then validated against the subnet's
+	// zone in network.New.
+	if subnetID != nil {
+		zone = ibmcloudProvider.ZoneIfSet()
+	} else {
 		z, err := ibmcloudProvider.Zone()
 		if err != nil {
 			return err
@@ -126,6 +137,7 @@ func New(ctx *mc.ContextArgs, args *ZArgs) error {
 		zone:           zone,
 		vpcID:          vpcID,
 		subnetID:       subnetID,
+		subnetCIDR:     subnetCIDR,
 		profile:        args.Profile,
 		diskSize:       args.DiskSize,
 		otelAppCode:    args.OtelAppCode,
@@ -193,31 +205,37 @@ func (r *zRequest) deploy(ctx *pulumi.Context) error {
 		argsCopy := *glRunnerArgs
 		r.glRunnerArgsCopy = &argsCopy
 	}
-	if r.subnetID != nil {
-		return r.deployWithExistingSubnet(ctx)
-	}
-	zone := *r.zone
+	// r.zone is nil in subnet mode; the zone is then discovered from the
+	// subnet. Consumers use the resolved n.Zone instead of the raw IC_ZONE.
 	userTags := ibmcloudp.TagsAsStringArray(r.mCtx.GetTags())
 
-	rg, err := ibmcloud.NewResourceGroup(
-		ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackIBMS390, "rg"),
-		&ibmcloud.ResourceGroupArgs{
-			Name: pulumi.String(r.mCtx.ProjectName()),
-			Tags: userTags,
-		})
-	if err != nil {
-		return err
+	// In subnet mode no resource group is created: the security group and
+	// floating IP land in the account default resource group.
+	var rg *ibmcloud.ResourceGroup
+	if r.subnetID == nil {
+		var err error
+		rg, err = ibmcloud.NewResourceGroup(
+			ctx,
+			resourcesUtil.GetResourceName(*r.prefix, stackIBMS390, "rg"),
+			&ibmcloud.ResourceGroupArgs{
+				Name: pulumi.String(r.mCtx.ProjectName()),
+				Tags: userTags,
+			})
+		if err != nil {
+			return err
+		}
 	}
 	n, err := network.New(ctx,
 		&network.NetworkArgs{
 			Prefix:      *r.prefix,
-			Zone:        &zone,
+			Zone:        r.zone,
 			RG:          rg,
 			ComponentID: stackIBMS390,
 			Name:        fmt.Sprintf("%s-%s", *r.prefix, r.mCtx.ProjectName()),
 			Tags:        userTags,
 			VpcID:       r.vpcID,
+			SubnetID:    r.subnetID,
+			SubnetCIDR:  r.subnetCIDR,
 		})
 	if err != nil {
 		return err
@@ -239,19 +257,21 @@ func (r *zRequest) deploy(ctx *pulumi.Context) error {
 		Image:   pulumi.String(*imageId),
 		Profile: pulumi.String(r.profile),
 		Vpc:     n.VPCID,
-		Zone:    pulumi.String(zone),
+		Zone:    n.Zone,
 		BootVolume: &ibmcloud.IsInstanceBootVolumeArgs{
 			Size: pulumi.Int(r.diskSize),
 		},
-		ResourceGroup: rg.ID(),
-		Keys:          pulumi.StringArray{pik.ID()},
-		Tags:          userTags,
+		Keys: pulumi.StringArray{pik.ID()},
+		Tags: userTags,
 		PrimaryNetworkInterface: &ibmcloud.IsInstancePrimaryNetworkInterfaceArgs{
-			Subnet: n.Subnet.ID(),
+			Subnet: n.SubnetID,
 			SecurityGroups: pulumi.StringArray{
 				n.SecurityGroup.ID(),
 			},
 		},
+	}
+	if rg != nil {
+		instanceArgs.ResourceGroup = rg.ID()
 	}
 	userData, err := r.buildUserDataInput()
 	if err != nil {
@@ -281,105 +301,11 @@ func (r *zRequest) deploy(ctx *pulumi.Context) error {
 		return err
 	}
 	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputHost), n.Floatingip.Address)
-	return nil
-}
-
-// deployWithExistingSubnet places the instance in a pre-existing VPC subnet.
-// VPC ID and zone are resolved from the subnet lookup; a new security group
-// and floating IP are created in that VPC. No VPC, subnet, or gateway
-// resources are provisioned.
-func (r *zRequest) deployWithExistingSubnet(ctx *pulumi.Context) error {
-	subnetInfo, err := ibmcloud.LookupIsSubnet(ctx, &ibmcloud.LookupIsSubnetArgs{
-		Identifier: r.subnetID,
-	})
-	if err != nil {
-		return err
-	}
-	name := fmt.Sprintf("%s-%s", *r.prefix, r.mCtx.ProjectName())
-	userTags := ibmcloudp.TagsAsStringArray(r.mCtx.GetTags())
-
-	sg, err := network.NewSecurityGroupWithSSH(ctx, &network.SecurityGroupArgs{
-		Prefix:      *r.prefix,
-		ComponentID: stackIBMS390,
-		Name:        name,
-		VPC:         pulumi.String(subnetInfo.Vpc),
-		Tags:        userTags,
-	})
-	if err != nil {
-		return err
-	}
-	fip, err := network.NewFloatingIP(ctx, &network.FloatingIPArgs{
-		Prefix:      *r.prefix,
-		ComponentID: stackIBMS390,
-		Name:        name,
-		Zone:        pulumi.String(subnetInfo.Zone),
-		Tags:        userTags,
-	})
-	if err != nil {
-		return err
-	}
-	// rg is nil: the SSH key is placed in the account default resource group.
-	pk, pik, err := isKey(ctx, r.mCtx, *r.prefix, stackIBMS390, nil, userTags)
-	if err != nil {
-		return err
-	}
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputUserPrivateKey), pk.PrivateKeyPem)
-	imageId, err := icdata.GetVPCImage(&icdata.VPCImageArgs{
-		Name: "ibm-ubuntu-24-04",
-		Arch: icdata.VPC_ARCH_IBMZ,
-	})
-	if err != nil {
-		return err
-	}
-	existingSubnetInstanceArgs := &ibmcloud.IsInstanceArgs{
-		Name:    pulumi.String(r.mCtx.ProjectName()),
-		Image:   pulumi.String(*imageId),
-		Profile: pulumi.String(r.profile),
-		Vpc:     pulumi.String(subnetInfo.Vpc),
-		Zone:    pulumi.String(subnetInfo.Zone),
-		BootVolume: &ibmcloud.IsInstanceBootVolumeArgs{
-			Size: pulumi.Int(r.diskSize),
-		},
-		Keys: pulumi.StringArray{pik.ID()},
-		Tags: userTags,
-		PrimaryNetworkInterface: &ibmcloud.IsInstancePrimaryNetworkInterfaceArgs{
-			Subnet:         pulumi.String(*r.subnetID),
-			SecurityGroups: pulumi.StringArray{sg.ID()},
-		},
-	}
-	existingSubnetUserData, err := r.buildUserDataInput()
-	if err != nil {
-		return err
-	}
-	existingSubnetInstanceArgs.UserData = existingSubnetUserData
-	// https://cloud.ibm.com/docs/vpc?topic=vpc-profiles&interface=ui&q=s390x&tags=vpc
-	i, err := ibmcloud.NewIsInstance(ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackIBMS390, "is"),
-		existingSubnetInstanceArgs)
-	if err != nil {
-		return err
-	}
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputUsername), pulumi.String(defaultUser))
-	_, err = ibmcloud.NewIsInstanceNetworkInterfaceFloatingIp(ctx,
-		resourcesUtil.GetResourceName(*r.prefix, stackIBMS390, "fipassoc"),
-		&ibmcloud.IsInstanceNetworkInterfaceFloatingIpArgs{
-			FloatingIp: fip.ID(),
-			Instance:   i.ID(),
-			NetworkInterface: i.PrimaryNetworkInterface.ApplyT(
-				func(pni ibmcloud.IsInstancePrimaryNetworkInterface) string {
-					return *pni.Id
-				},
-			).(pulumi.StringOutput),
-		})
-	if err != nil {
-		return err
-	}
-	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputHost), fip.Address)
 	_, err = remote.NewCommand(ctx,
 		resourcesUtil.GetResourceName(*r.prefix, stackIBMS390, "readiness-cmd"),
 		&remote.CommandArgs{
 			Connection: remote.ConnectionArgs{
-				Host:       fip.Address,
+				Host:       n.Floatingip.Address,
 				User:       pulumi.String(defaultUser),
 				PrivateKey: pk.PrivateKeyOpenssh,
 			},
