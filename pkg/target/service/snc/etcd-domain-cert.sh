@@ -50,11 +50,18 @@ until oc get ingresscontroller/default -n openshift-ingress-operator >/dev/null 
 done
 log "ingress controller is available after ${WAITED}s"
 
-# ocp-custom-domain.service creates the serving certificate; it runs in
-# parallel with this script, so wait for its output.
-if ! retry oc get secret "$SECRET" -n openshift-config; then
-    fail "$SECRET not found in openshift-config, was ocp-custom-domain.service run?"
-fi
+# ocp-custom-domain.service creates the serving certificate, ordered
+# after the API server and its own wait units, which can lag the API
+# being reachable by minutes. Wait for it with the same patience as for
+# the API server itself.
+log "waiting for ocp-custom-domain.service to create $SECRET"
+WAITED_SECRET=0
+until oc get secret "$SECRET" -n openshift-config >/dev/null 2>&1; do
+    sleep 10
+    WAITED_SECRET=$((WAITED_SECRET + 10))
+    [ "$WAITED_SECRET" -ge 1800 ] && fail "$SECRET not found in openshift-config after 30 minutes, was ocp-custom-domain.service run?"
+done
+log "$SECRET is available after ${WAITED_SECRET}s"
 
 # The ingress controller references a secret in openshift-ingress, while
 # ocp-custom-domain creates it in openshift-config, so copy it over.
