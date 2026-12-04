@@ -13,7 +13,7 @@ import (
 
 // Review the controller IAM policy whenever this chart is updated.
 // renovate: datasource=helm depName=aws-load-balancer-controller registryUrl=https://aws.github.io/eks-charts
-const loadBalancerChartVersion = "3.6.0"
+const loadBalancerChartVersion = "3.7.1"
 
 const loadBalancerServiceAccount = "aws-load-balancer-controller-sa"
 
