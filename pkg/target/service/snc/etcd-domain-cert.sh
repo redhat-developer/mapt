@@ -1,38 +1,25 @@
 #!/bin/bash
-# Completes the certificate chain for the etcd domain surgery: the
-# surgery rewrites ingresses.config spec.domain before the API server
-# boots, but three follow-ups need the live API, and without them the
-# cluster never stabilizes.
+# Completes the certificate chain for the etcd domain surgery.
 #
-# Usage: etcd-domain-cert.sh <target-domain>
-#   e.g. etcd-domain-cert.sh apps.52.10.10.10.nip.io
+# The surgery rewrites ingresses.config spec.domain and strips the
+# ingress controller's status before the API server boots, so the
+# operator re-derives status.domain from the new config on its own.
+# What remains for the live cluster is wiring the serving certificate:
 #
-#  1. ocp-custom-domain.service creates crc-domain-secret (covering
-#     *.apps.<ip>.<suffix>) in openshift-config; the ingress controller
-#     can only reference secrets in openshift-ingress, so copy it over
-#     and wire it as spec.defaultCertificate. Without this, plain
-#     application routes keep serving the install-time
-#     *.apps-crc.testing certificate.
-#
-#  2. The ingress operator's certificate publisher only publishes the
-#     router certificate for an ingress controller whose status.domain
-#     matches ingresses.config spec.domain. status.domain is set at
-#     install time and never re-derived, so after the surgery rewrote
-#     spec.domain it must be aligned by hand. Without this, the managed
-#     router-certs secret is never written, the authentication operator
-#     cannot build its serving certificate, the oauth pods never start
-#     and the cluster never becomes stable (verified on a live cluster:
-#     this exact deadlock held for 16 hours until the status patch).
+# ocp-custom-domain.service creates crc-domain-secret (covering
+# *.apps.<ip>.<suffix>) in openshift-config; the ingress controller can
+# only reference secrets in openshift-ingress, so copy it over and wire
+# it as spec.defaultCertificate. Without this, plain application routes
+# keep serving the install-time *.apps-crc.testing certificate.
 #
 # Runs after kubelet: it needs the live API. It must NOT wait for the
-# cluster to be ready, because these patches are what allow readiness in
-# the first place. Best effort: any failure logs and exits 0.
+# cluster to be ready, because this wiring is part of what allows
+# readiness in the first place. Best effort: any failure logs and exits
+# 0.
 
 PREFIX="[etcd-domain-cert]"
 log() { echo "$PREFIX $*"; }
 
-TARGET_DOMAIN="${1:-}"
-[ -n "$TARGET_DOMAIN" ] || { echo "usage: $0 <target-domain>" >&2; exit 1; }
 KUBECONFIG=/opt/kubeconfig
 export KUBECONFIG
 SECRET=crc-domain-secret
@@ -53,7 +40,7 @@ retry() {
 }
 
 # Wait for the API server and the ingress controller object, but not for
-# cluster stability: the patches below are what unblock stabilization.
+# cluster stability: this wiring is part of what unblocks stabilization.
 log "waiting for the API server and the ingress controller"
 WAITED=0
 until oc get ingresscontroller/default -n openshift-ingress-operator >/dev/null 2>&1; do
@@ -82,12 +69,6 @@ retry oc -n openshift-ingress-operator patch ingresscontroller/default \
     -p "{\"spec\":{\"defaultCertificate\":{\"name\":\"$SECRET\"}}}" \
     || fail "cannot set the router default certificate"
 log "set the router default certificate"
-
-retry oc -n openshift-ingress-operator patch ingresscontroller/default \
-    --subresource=status --type=merge \
-    -p "{\"status\":{\"domain\":\"$TARGET_DOMAIN\"}}" \
-    || fail "cannot align the ingress controller status domain"
-log "aligned the ingress controller status domain"
 
 log "done, the certificate chain can complete and the cluster stabilize"
 exit 0

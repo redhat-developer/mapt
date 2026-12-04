@@ -64,6 +64,15 @@ func TestCloudConfigContainsEtcdSurgery(t *testing.T) {
 	if !strings.Contains(script, "cluster is already running") {
 		t.Error("surgery script does not refuse to run on a booted cluster")
 	}
+	// The surgery must strip the ingress controller status rather than
+	// patch it: the operator assigns status.domain only when empty, so
+	// stripping makes it derive the domain from the rewritten config.
+	if !strings.Contains(script, "del(.status)") {
+		t.Error("surgery script does not strip the ingress controller status")
+	}
+	if !strings.Contains(script, "revert_all") {
+		t.Error("surgery script does not revert its edits on failure")
+	}
 	// The script must fall back to a normal boot on every failure path.
 	if got := strings.Count(script, "fail \""); got < 10 {
 		t.Errorf("surgery script has only %d fail() guards, best-effort contract broken", got)
@@ -97,9 +106,6 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 	if !ok {
 		t.Fatal("etcd-domain-cert.sh is not written by the cloud config")
 	}
-	if !strings.Contains(script, `TARGET_DOMAIN="${1:-}"`) {
-		t.Errorf("cert script does not take the target domain as an argument:\n%s", script)
-	}
 	// The patches are what allow the cluster to stabilize, so the script
 	// must only wait for the API server, never for readiness markers.
 	if strings.Contains(script, ".crc-cluster-ready") {
@@ -108,13 +114,14 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 	if !strings.Contains(script, "defaultCertificate") {
 		t.Error("cert script does not wire the router default certificate")
 	}
-	if !strings.Contains(script, "subresource=status") {
-		t.Error("cert script does not align the ingress controller status domain")
+	// Status alignment lives in the surgery now (stripped pre-boot); the
+	// cert script must not write another controller's status.
+	if strings.Contains(script, "subresource=status") {
+		t.Error("cert script writes the ingress controller status, which the surgery strips instead")
 	}
 
-	// The cert step needs the live API, so it must run after kubelet, and
-	// must carry the rendered public IP.
-	want := `bash /usr/local/bin/etcd-domain-cert.sh "apps.192.0.2.10.nip.io" || true`
+	// The cert step needs the live API, so it must run after kubelet.
+	want := `bash /usr/local/bin/etcd-domain-cert.sh || true`
 	certAt, kubeletAt := -1, -1
 	for i, cmd := range runcmd {
 		if cmd == want && certAt == -1 {

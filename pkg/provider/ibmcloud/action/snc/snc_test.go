@@ -138,7 +138,7 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 	}
 
 	certAt, kubeletAt := -1, -1
-	want := `bash /usr/local/bin/etcd-domain-cert.sh "apps.192.0.2.1.nip.io" || true`
+	want := `bash /usr/local/bin/etcd-domain-cert.sh || true`
 	for i, cmd := range config.RunCmd {
 		if cmd == want && certAt == -1 {
 			certAt = i

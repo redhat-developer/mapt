@@ -87,5 +87,22 @@ echo "length-prefixed occurrences (patchable): $(grep -aoF "$(printf "\\$(printf
 echo "plain string occurrences (informational): $(grep -aoF "$DOMAIN" /tmp/recon-value.bin | wc -l | tr -d ' ')"
 
 echo
+echo "--- ingresscontroller object (status strip target) ---"
+IC_KEY=$(etcd_cmd get "" --from-key --keys-only 2>/dev/null \
+    | grep 'operator.openshift.io/ingresscontrollers/openshift-ingress-operator/' | head -1)
+echo "key: $IC_KEY"
+if [ -n "$IC_KEY" ]; then
+    etcd_cmd get "$IC_KEY" -w json 2>/dev/null \
+        | jq -r '.kvs[0].value' | base64 -d > /tmp/recon-ic.bin
+    if [ "$(head -c 1 /tmp/recon-ic.bin)" = "{" ]; then
+        echo "encoding: JSON"
+        jq '{status_domain: .status.domain, has_status: has("status")}' /tmp/recon-ic.bin
+    else
+        echo "encoding: NOT JSON (the status strip requires JSON)"
+        od -A d -t x1z /tmp/recon-ic.bin | head -2
+    fi
+fi
+
+echo
 echo "--- write path (etcdctl put through podman, verified read-only) ---"
 echo "the same etcd_cmd used above accepts put; JSON values go through argv"
