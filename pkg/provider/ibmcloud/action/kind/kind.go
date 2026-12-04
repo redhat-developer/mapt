@@ -34,6 +34,8 @@ type kindRequest struct {
 	version           *string
 	zone              *string
 	vpcID             *string
+	subnetID          *string
+	subnetCIDR        *string
 	profile           string
 	diskSize          int
 	spot              bool
@@ -46,9 +48,18 @@ func Create(mCtxArgs *mc.ContextArgs, args *utilKind.KindArgs) (*utilKind.KindRe
 	if err != nil {
 		return nil, err
 	}
-	zone, err := ibmcloudProvider.Zone()
-	if err != nil {
-		return nil, err
+	// Zone comes from IC_ZONE, except in subnet mode where it is discovered
+	// from the subnet; a set IC_ZONE is then validated against the subnet's
+	// zone in network.New.
+	var zone *string
+	if args.SubnetID != nil {
+		zone = ibmcloudProvider.ZoneIfSet()
+	} else {
+		z, err := ibmcloudProvider.Zone()
+		if err != nil {
+			return nil, err
+		}
+		zone = z
 	}
 	if _, ok := utilKind.KindK8sVersions[args.Version]; !ok {
 		return nil, fmt.Errorf("unsupported Kubernetes version %q", args.Version)
@@ -86,6 +97,8 @@ func Create(mCtxArgs *mc.ContextArgs, args *utilKind.KindArgs) (*utilKind.KindRe
 		version:           &args.Version,
 		zone:              zone,
 		vpcID:             args.VpcID,
+		subnetID:          args.SubnetID,
+		subnetCIDR:        args.SubnetCIDR,
 		profile:           profile,
 		diskSize:          diskSize,
 		spot:              spot,
@@ -118,7 +131,6 @@ func Destroy(mCtxArgs *mc.ContextArgs) error {
 
 func (r *kindRequest) deploy(ctx *pulumi.Context) error {
 	userTags := ibmcloudp.TagsAsStringArray(r.mCtx.GetTags())
-	zone := *r.zone
 
 	rg, err := ibmcloud.NewResourceGroup(ctx,
 		resourcesUtil.GetResourceName(*r.prefix, ibmCloudKindID, "rg"),
@@ -130,14 +142,18 @@ func (r *kindRequest) deploy(ctx *pulumi.Context) error {
 		return err
 	}
 
+	// r.zone is nil in subnet mode; the zone is then discovered from the
+	// subnet. Consumers use the resolved n.Zone instead of the raw IC_ZONE.
 	n, err := network.New(ctx, &network.NetworkArgs{
 		Prefix:      *r.prefix,
 		ComponentID: ibmCloudKindID,
 		Name:        fmt.Sprintf("%s-%s", *r.prefix, r.mCtx.ProjectName()),
-		Zone:        &zone,
+		Zone:        r.zone,
 		RG:          rg,
 		Tags:        userTags,
 		VpcID:       r.vpcID,
+		SubnetID:    r.subnetID,
+		SubnetCIDR:  r.subnetCIDR,
 	})
 	if err != nil {
 		return err
@@ -175,7 +191,7 @@ func (r *kindRequest) deploy(ctx *pulumi.Context) error {
 		Image:   pulumi.String(*imageID),
 		Profile: pulumi.String(r.profile),
 		Vpc:     n.VPCID,
-		Zone:    pulumi.String(zone),
+		Zone:    n.Zone,
 		BootVolume: &ibmcloud.IsInstanceBootVolumeArgs{
 			Size: pulumi.Int(r.diskSize),
 		},
@@ -183,7 +199,7 @@ func (r *kindRequest) deploy(ctx *pulumi.Context) error {
 		Keys:          pulumi.StringArray{pik.ID()},
 		Tags:          userTags,
 		PrimaryNetworkInterface: &ibmcloud.IsInstancePrimaryNetworkInterfaceArgs{
-			Subnet: n.Subnet.ID(),
+			Subnet: n.SubnetID,
 			SecurityGroups: pulumi.StringArray{
 				n.SecurityGroup.ID(),
 			},

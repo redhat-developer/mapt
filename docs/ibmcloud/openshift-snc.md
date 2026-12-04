@@ -6,7 +6,7 @@ The catalog image is automatically discovered by querying the IBM Cloud Catalog 
 
 ## Networking
 
-By default a new VPC, subnet, and public gateway are created. When `--vpc-id` is provided, mapt reuses the existing VPC and only provisions a new subnet inside it — useful when the account is near the VPC quota limit.
+Three networking modes are supported: **auto-provision** (default), **existing VPC** (`--vpc-id`, with an optional `--subnet-cidr`), and **existing subnet** (`--subnet-id`, which also makes `IC_ZONE` optional). See [Networking modes](network-modes.md) for the full mode table, flag validation rules, and connectivity requirements per mode.
 
 ## Prerequisite
 
@@ -29,7 +29,7 @@ The resulting catalog image must be named following the pattern `openshift-local
 |---|---|---|
 | `IBMCLOUD_API_KEY` | yes | IBM Cloud API key |
 | `IC_REGION` | yes | IBM Cloud region (e.g. `us-south`, `eu-de`) |
-| `IC_ZONE` | yes | Availability zone (e.g. `eu-de-2`) |
+| `IC_ZONE` | only without `--subnet-id` | Availability zone (e.g. `eu-de-2`); with `--subnet-id` it is optional and must match the subnet's zone when set |
 | `IBMCLOUD_COS_ACCESS_KEY_ID` | only with S3 `--backed-url` | HMAC access key for IBM Cloud Object Storage |
 | `IBMCLOUD_COS_SECRET_ACCESS_KEY` | only with S3 `--backed-url` | HMAC secret key for IBM Cloud Object Storage |
 | `IBMCLOUD_COS_ENDPOINT` | no | COS S3 endpoint (defaults to `s3.<region>.cloud-object-storage.appdomain.cloud`) |
@@ -55,6 +55,18 @@ mapt ibmcloud openshift-snc create \
     --version 4.22.14 \
     --pull-secret-file /path/to/pull-secret \
     --vpc-id <vpc-id>
+```
+
+Deploying into an existing subnet (the VPC and zone are discovered from it; `IC_ZONE` is optional):
+
+```bash
+mapt ibmcloud openshift-snc create \
+    --project-name my-snc \
+    --backed-url file:///workspace \
+    --conn-details-output /tmp/snc \
+    --version 4.22.14 \
+    --pull-secret-file /path/to/pull-secret \
+    --subnet-id <subnet-id>
 ```
 
 With spot instances:

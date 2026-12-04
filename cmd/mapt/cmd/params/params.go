@@ -169,6 +169,10 @@ const (
 	// IBM Cloud
 	SubnetID              string = "subnet-id"
 	SubnetIDDesc          string = "ID of an existing VPC subnet to deploy the instance into"
+	SubnetIDIbmCloudDesc  string = "ID of an existing IBM Cloud VPC subnet to deploy into. The VPC and zone are discovered from the subnet; IC_ZONE is optional (when set it must match the subnet's zone). mapt never modifies or destroys the VPC or subnet"
+	SubnetCIDR            string = "subnet-cidr"
+	SubnetCIDRDesc        string = "IPv4 CIDR block for the subnet mapt creates inside an existing VPC. Requires --vpc-id and cannot be combined with --subnet-id (default \"10.0.2.0/24\")"
+	VpcIDIbmCloudDesc     string = "ID of an existing IBM Cloud VPC to deploy into. mapt creates its own subnet, security group and floating IP inside it and never modifies or destroys the VPC"
 	WorkspaceID           string = "workspace-id"
 	WorkspaceIDDesc       string = "ID of an existing Power VS workspace (cloud instance)"
 	PIPrivateSubnetID     string = "pi-private-subnet-id"
@@ -254,6 +258,22 @@ func NetworkServiceEndpoints() []string {
 func NetworkVpcID() *string {
 	if viper.IsSet(VpcID) {
 		v := viper.GetString(VpcID)
+		return &v
+	}
+	return nil
+}
+
+func NetworkSubnetID() *string {
+	if viper.IsSet(SubnetID) {
+		v := viper.GetString(SubnetID)
+		return &v
+	}
+	return nil
+}
+
+func NetworkSubnetCIDR() *string {
+	if viper.IsSet(SubnetCIDR) {
+		v := viper.GetString(SubnetCIDR)
 		return &v
 	}
 	return nil

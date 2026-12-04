@@ -54,6 +54,8 @@ type sncRequest struct {
 	diskSize                int
 	zone                    *string
 	vpcID                   *string
+	subnetID                *string
+	subnetCIDR              *string
 	profiles                []string
 	operatorChannels        map[string]string
 	catalogSources          map[string]string
@@ -97,9 +99,23 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 		offeringCRN = crn
 		logging.Debugf("Found offering CRN: %s", offeringCRN)
 	}
-	zone, err := ibmcloudProvider.Zone()
-	if err != nil {
-		return nil, err
+	// Zone comes from IC_ZONE, except in subnet mode where it is discovered
+	// from the subnet; a set IC_ZONE is then validated against the subnet's
+	// zone (in network.New, and earlier here for the bare metal capacity
+	// check).
+	var subnetID *string
+	if s := strings.TrimSpace(args.SubnetID); s != "" {
+		subnetID = &s
+	}
+	var zone *string
+	if subnetID != nil {
+		zone = ibmcloudProvider.ZoneIfSet()
+	} else {
+		z, err := ibmcloudProvider.Zone()
+		if err != nil {
+			return nil, err
+		}
+		zone = z
 	}
 
 	prefix := util.If(len(args.Prefix) > 0, args.Prefix, "main")
@@ -157,7 +173,20 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 		}
 		imageID = &id
 		logging.Debugf("Image for bare metal server: %s", id)
-		if err := icdata.NewBareMetalSelector().CheckCapacity(computeProfile, *zone); err != nil {
+		// The capacity check needs a plain zone string before Pulumi starts.
+		// In subnet mode the zone comes from the subnet lookup.
+		capacityZone := zone
+		if subnetID != nil {
+			sn, err := icdata.GetSubnet(*subnetID)
+			if err != nil {
+				return nil, fmt.Errorf("resolving subnet %s: %w", *subnetID, err)
+			}
+			if zone != nil && *zone != sn.Zone {
+				return nil, fmt.Errorf("IC_ZONE %s does not match zone %s of subnet %s", *zone, sn.Zone, *subnetID)
+			}
+			capacityZone = &sn.Zone
+		}
+		if err := icdata.NewBareMetalSelector().CheckCapacity(computeProfile, *capacityZone); err != nil {
 			return nil, err
 		}
 	}
@@ -165,6 +194,10 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 	var vpcID *string
 	if args.VpcID != "" {
 		vpcID = &args.VpcID
+	}
+	var subnetCIDR *string
+	if c := strings.TrimSpace(args.SubnetCIDR); c != "" {
+		subnetCIDR = &c
 	}
 	r := &sncRequest{
 		mCtx:                    mCtx,
@@ -180,6 +213,8 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 		imageID:                 imageID,
 		zone:                    zone,
 		vpcID:                   vpcID,
+		subnetID:                subnetID,
+		subnetCIDR:              subnetCIDR,
 		profiles:                args.Profiles,
 		operatorChannels:        args.OperatorChannels,
 		catalogSources:          args.CatalogSources,
@@ -215,7 +250,6 @@ func Destroy(mCtxArgs *mc.ContextArgs) error {
 
 func (r *sncRequest) deploy(ctx *pulumi.Context) error {
 	userTags := ibmcloudp.TagsAsStringArray(r.mCtx.GetTags())
-	zone := *r.zone
 
 	rg, err := ibmcloud.NewResourceGroup(ctx,
 		resourcesUtil.GetResourceName(*r.prefix, ibmCloudSNCID, "rg"),
@@ -227,14 +261,18 @@ func (r *sncRequest) deploy(ctx *pulumi.Context) error {
 		return err
 	}
 
+	// r.zone is nil in subnet mode; the zone is then discovered from the
+	// subnet. Consumers use the resolved n.Zone instead of the raw IC_ZONE.
 	n, err := network.New(ctx, &network.NetworkArgs{
 		Prefix:      *r.prefix,
 		ComponentID: ibmCloudSNCID,
 		Name:        fmt.Sprintf("%s-%s", *r.prefix, r.mCtx.ProjectName()),
-		Zone:        &zone,
+		Zone:        r.zone,
 		RG:          rg,
 		Tags:        userTags,
 		VpcID:       r.vpcID,
+		SubnetID:    r.subnetID,
+		SubnetCIDR:  r.subnetCIDR,
 	})
 	if err != nil {
 		return err
@@ -284,7 +322,6 @@ func (r *sncRequest) deploy(ctx *pulumi.Context) error {
 		SSHKey:        pik,
 		UserData:      ud,
 		Tags:          userTags,
-		Zone:          zone,
 	})
 	if err != nil {
 		return err
@@ -325,14 +362,13 @@ func (r *sncRequest) deploy(ctx *pulumi.Context) error {
 
 // serverArgs holds the resources the server hosts. Both the virtual server
 // instance and the bare metal server use the same VPC, subnet, security group
-// and floating IP.
+// and floating IP. The zone comes from the network context.
 type serverArgs struct {
 	Network       *network.Network
 	ResourceGroup *ibmcloud.ResourceGroup
 	SSHKey        *ibmcloud.IsSshKey
 	UserData      pulumi.StringPtrInput
 	Tags          pulumi.StringArray
-	Zone          string
 }
 
 // provisionServer creates the compute resource and attaches the floating IP to
@@ -358,7 +394,7 @@ func (r *sncRequest) provisionInstance(ctx *pulumi.Context,
 		},
 		Profile: pulumi.String(r.profile),
 		Vpc:     a.Network.VPCID,
-		Zone:    pulumi.String(a.Zone),
+		Zone:    a.Network.Zone,
 		BootVolume: &ibmcloud.IsInstanceBootVolumeArgs{
 			Size: pulumi.Int(r.diskSize),
 		},
@@ -366,7 +402,7 @@ func (r *sncRequest) provisionInstance(ctx *pulumi.Context,
 		Keys:          pulumi.StringArray{a.SSHKey.ID()},
 		Tags:          a.Tags,
 		PrimaryNetworkInterface: &ibmcloud.IsInstancePrimaryNetworkInterfaceArgs{
-			Subnet: a.Network.Subnet.ID(),
+			Subnet: a.Network.SubnetID,
 			SecurityGroups: pulumi.StringArray{
 				a.Network.SecurityGroup.ID(),
 			},
@@ -415,12 +451,12 @@ func (r *sncRequest) provisionBareMetalServer(ctx *pulumi.Context,
 			Image:         pulumi.String(*r.imageID),
 			Profile:       pulumi.String(r.profile),
 			Vpc:           a.Network.VPCID,
-			Zone:          pulumi.String(a.Zone),
+			Zone:          a.Network.Zone,
 			ResourceGroup: a.ResourceGroup.ID(),
 			Keys:          pulumi.StringArray{a.SSHKey.ID()},
 			Tags:          a.Tags,
 			PrimaryNetworkInterface: &ibmcloud.IsBareMetalServerPrimaryNetworkInterfaceArgs{
-				Subnet: a.Network.Subnet.ID(),
+				Subnet: a.Network.SubnetID,
 				SecurityGroups: pulumi.StringArray{
 					a.Network.SecurityGroup.ID(),
 				},

@@ -4,6 +4,7 @@ import (
 	"github.com/redhat-developer/mapt/cmd/mapt/cmd/params"
 	maptContext "github.com/redhat-developer/mapt/pkg/manager/context"
 	ibmgaudi "github.com/redhat-developer/mapt/pkg/provider/ibmcloud/action/ibm-gaudi"
+	"github.com/redhat-developer/mapt/pkg/provider/ibmcloud/modules/network"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -42,6 +43,12 @@ func ibmGaudiCreate() *cobra.Command {
 			if err := viper.BindPFlags(cmd.Flags()); err != nil {
 				return err
 			}
+			if err := network.ValidateNetworkMode(
+				viper.GetString(params.VpcID),
+				viper.GetString(params.SubnetID),
+				viper.GetString(params.SubnetCIDR)); err != nil {
+				return err
+			}
 			return ibmgaudi.New(
 				&maptContext.ContextArgs{
 					Context:       cmd.Context(),
@@ -55,6 +62,7 @@ func ibmGaudiCreate() *cobra.Command {
 				&ibmgaudi.GaudiArgs{
 					VpcID:          viper.GetString(params.VpcID),
 					SubnetID:       viper.GetString(params.SubnetID),
+					SubnetCIDR:     viper.GetString(params.SubnetCIDR),
 					OtelAppCode:    viper.GetString(params.OtelAppCode),
 					OtelAuthToken:  viper.GetString(params.OtelAuthToken),
 					OtelEndpoint:   viper.GetString(params.OtelEndpoint),
@@ -66,8 +74,9 @@ func ibmGaudiCreate() *cobra.Command {
 	flagSet := pflag.NewFlagSet(params.CreateCmdName, pflag.ExitOnError)
 	flagSet.StringP(params.ConnectionDetailsOutput, "", "", params.ConnectionDetailsOutputDesc)
 	flagSet.StringToStringP(params.Tags, "", nil, params.TagsDesc)
-	flagSet.StringP(params.VpcID, "", "", params.VpcIDDesc)
-	flagSet.StringP(params.SubnetID, "", "", params.SubnetIDDesc)
+	flagSet.StringP(params.VpcID, "", "", params.VpcIDIbmCloudDesc)
+	flagSet.StringP(params.SubnetID, "", "", params.SubnetIDIbmCloudDesc)
+	flagSet.StringP(params.SubnetCIDR, "", "", params.SubnetCIDRDesc)
 	flagSet.StringP(params.OtelAppCode, "", "", params.OtelAppCodeDesc)
 	flagSet.StringP(params.OtelAuthToken, "", "", params.OtelAuthTokenDesc)
 	flagSet.StringP(params.OtelEndpoint, "", "https://otel-input.corp.redhat.com", params.OtelEndpointDesc)

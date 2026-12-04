@@ -81,7 +81,30 @@ spec:
 
     # IBM Cloud location params
     - name: zone
-      description: IBM Cloud availability zone (e.g. us-south-2). Sets IC_ZONE. Required for create.
+      description: |
+        IBM Cloud availability zone (e.g. us-south-2). Sets IC_ZONE. Required for
+        create unless subnet-id is set; with subnet-id it is optional and must
+        match the subnet's zone when set.
+      default: ""
+
+    # Network params
+    - name: vpc-id
+      description: |
+        ID of an existing VPC. mapt creates its own subnet, security group and
+        floating IP inside it and never modifies or destroys the VPC. Mutually
+        exclusive with subnet-id. If empty, a new VPC is created.
+      default: ""
+    - name: subnet-id
+      description: |
+        ID of an existing VPC subnet. The instance is deployed into the subnet;
+        the VPC and zone are discovered from it. Mutually exclusive with vpc-id
+        and subnet-cidr. mapt never modifies or destroys the VPC or the subnet.
+      default: ""
+    - name: subnet-cidr
+      description: |
+        IPv4 CIDR block for the subnet created inside an existing VPC
+        (default 10.0.2.0/24). Requires vpc-id and mutually exclusive with
+        subnet-id.
       default: ""
 
     # VM type params
@@ -163,6 +186,42 @@ spec:
       env:
         - name: HOME
           value: /opt/mapt/run
+        - name: OPERATION
+          value: $(params.operation)
+        - name: DEBUG
+          value: $(params.debug)
+        - name: ID
+          value: $(params.id)
+        - name: ZONE
+          value: $(params.zone)
+        - name: OWNER_NAME
+          value: $(params.ownerName)
+        - name: OWNER_UID
+          value: $(params.ownerUid)
+        - name: CPUS
+          value: $(params.cpus)
+        - name: MEMORY
+          value: $(params.memory)
+        - name: DISK_SIZE
+          value: $(params.disk-size)
+        - name: VERSION
+          value: $(params.version)
+        - name: EXTRA_PORT_MAPPINGS
+          value: $(params.extra-port-mappings)
+        - name: SPOT
+          value: $(params.spot)
+        - name: VPC_ID
+          value: $(params.vpc-id)
+        - name: SUBNET_ID
+          value: $(params.subnet-id)
+        - name: SUBNET_CIDR
+          value: $(params.subnet-cidr)
+        - name: TAGS
+          value: $(params.tags)
+        - name: KEEP_STATE
+          value: $(params.keep-state)
+        - name: FORCE_DESTROY
+          value: $(params.force-destroy)
       volumeMounts:
         - name: ibmcloud-credentials
           mountPath: /opt/ibmcloud-credentials
@@ -191,12 +250,12 @@ spec:
         export IBMCLOUD_COS_SECRET_ACCESS_KEY=$(cat /opt/ibmcloud-credentials/cos-secret-key)
         BUCKET=$(cat /opt/ibmcloud-credentials/bucket)
 
-        if [[ "$(params.zone)" != "" ]]; then
-          export IC_ZONE="$(params.zone)"
+        if [[ "$ZONE" != "" ]]; then
+          export IC_ZONE="$ZONE"
         fi
 
         # If debug add verbosity and print masked credentials
-        if [[ "$(params.debug)" == "true" ]]; then
+        if [[ "$DEBUG" == "true" ]]; then
           echo "IBMCLOUD_API_KEY=$(mask_credential "$IBMCLOUD_API_KEY")"
           echo "IC_REGION=$IC_REGION"
           echo "IC_ZONE=${IC_ZONE:-}"
@@ -206,48 +265,59 @@ spec:
           set -xeuo pipefail
         fi
 
-        if [[ "$(params.operation)" == "create" ]]; then
-          if [[ "$(params.ownerName)" == "" || "$(params.ownerUid)" == "" ]]; then
+        if [[ "$OPERATION" == "create" ]]; then
+          if [[ "$OWNER_NAME" == "" || "$OWNER_UID" == "" ]]; then
             echo "Parameter ownerName and ownerUid is recommended when creating instance"
           fi
         fi
 
-        # Run mapt
-        args=(ibmcloud kind "$(params.operation)"
-          --project-name "mapt-ibmcloud-kind-$(params.id)"
-          --backed-url "s3://${BUCKET}/mapt/kind/$(params.id)"
+        # Run mapt. Parameters reach the script through environment variables -
+        # never interpolated into the shell source - and are expanded as quoted
+        # array elements, so their values cannot execute as shell syntax.
+        args=(ibmcloud kind "$OPERATION"
+          --project-name "mapt-ibmcloud-kind-$ID"
+          --backed-url "s3://${BUCKET}/mapt/kind/$ID"
         )
 
-        if [[ "$(params.debug)" == "true" ]]; then
+        if [[ "$DEBUG" == "true" ]]; then
           args+=(--debug)
         fi
 
-        if [[ "$(params.operation)" == "create" ]]; then
+        if [[ "$OPERATION" == "create" ]]; then
           args+=(
             --conn-details-output /opt/cluster-info
-            --cpus "$(params.cpus)"
-            --memory "$(params.memory)"
-            --disk-size "$(params.disk-size)"
+            --cpus "$CPUS"
+            --memory "$MEMORY"
+            --disk-size "$DISK_SIZE"
           )
-          if [[ "$(params.spot)" == "true" ]]; then
+          if [[ "$VPC_ID" != "" ]]; then
+            args+=(--vpc-id "$VPC_ID")
+          fi
+          if [[ "$SUBNET_ID" != "" ]]; then
+            args+=(--subnet-id "$SUBNET_ID")
+          fi
+          if [[ "$SUBNET_CIDR" != "" ]]; then
+            args+=(--subnet-cidr "$SUBNET_CIDR")
+          fi
+          if [[ "$SPOT" == "true" ]]; then
             args+=(--spot)
           fi
-          if [[ "$(params.version)" != "" ]]; then
-            args+=(--version "$(params.version)")
+          if [[ "$VERSION" != "" ]]; then
+            args+=(--version "$VERSION")
           fi
-          if [[ "$(params.extra-port-mappings)" != "" ]]; then
-            args+=(--extra-port-mappings "$(params.extra-port-mappings)")
+          if [[ "$EXTRA_PORT_MAPPINGS" != "" ]]; then
+            args+=(--extra-port-mappings "$EXTRA_PORT_MAPPINGS")
           fi
-          if [[ "$(params.tags)" != "" ]]; then
-            args+=(--tags "$(params.tags)")
+          if [[ "$TAGS" != "" ]]; then
+            args+=(--tags "$TAGS")
           fi
         fi
 
-        if [[ "$(params.operation)" == "destroy" ]]; then
-          if [[ "$(params.keep-state)" == "true" ]]; then
+        if [[ "$OPERATION" == "destroy" ]]; then
+          if [[ "$KEEP_STATE" == "true" ]]; then
             args+=(--keep-state)
           fi
-          if [[ "$(params.force-destroy)" == "true" ]]; then
+          if [[ "$FORCE_DESTROY" == "true" ]]; then
             args+=(--force-destroy)
           fi
         fi
@@ -309,7 +379,7 @@ spec:
           kubeconfig: $(cat /opt/cluster-info/kubeconfig | base64 -w0)
         EOF
 
-        if [[ "$(params.debug)" == "true" ]]; then
+        if [[ "$DEBUG" == "true" ]]; then
           ls -la /opt/cluster-info/
         fi
 
