@@ -97,17 +97,27 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 	if !ok {
 		t.Fatal("etcd-domain-cert.sh is not written by the cloud config")
 	}
-	if !strings.Contains(script, "/tmp/.crc-cluster-ready") {
-		t.Error("cert script does not wait for the cluster readiness marker")
+	if !strings.Contains(script, `TARGET_DOMAIN="${1:-}"`) {
+		t.Errorf("cert script does not take the target domain as an argument:\n%s", script)
+	}
+	// The patches are what allow the cluster to stabilize, so the script
+	// must only wait for the API server, never for readiness markers.
+	if strings.Contains(script, ".crc-cluster-ready") {
+		t.Error("cert script waits for the cluster readiness marker, which its own patches produce")
 	}
 	if !strings.Contains(script, "defaultCertificate") {
 		t.Error("cert script does not wire the router default certificate")
 	}
+	if !strings.Contains(script, "subresource=status") {
+		t.Error("cert script does not align the ingress controller status domain")
+	}
 
-	// The cert step needs the live API, so it must run after kubelet.
+	// The cert step needs the live API, so it must run after kubelet, and
+	// must carry the rendered public IP.
+	want := `bash /usr/local/bin/etcd-domain-cert.sh "apps.192.0.2.10.nip.io" || true`
 	certAt, kubeletAt := -1, -1
 	for i, cmd := range runcmd {
-		if strings.Contains(cmd, "etcd-domain-cert.sh") && certAt == -1 {
+		if cmd == want && certAt == -1 {
 			certAt = i
 		}
 		if strings.Contains(cmd, "systemctl enable --now kubelet") {
@@ -115,7 +125,7 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 		}
 	}
 	if certAt == -1 {
-		t.Errorf("runcmd does not invoke the cert script, got %v", runcmd)
+		t.Errorf("runcmd does not invoke the cert script with the rendered IP, want %q, got %v", want, runcmd)
 	}
 	if kubeletAt == -1 || certAt < kubeletAt {
 		t.Errorf("cert wiring (runcmd[%d]) must run after kubelet (runcmd[%d])", certAt, kubeletAt)

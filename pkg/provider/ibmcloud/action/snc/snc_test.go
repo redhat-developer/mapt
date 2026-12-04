@@ -138,8 +138,9 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 	}
 
 	certAt, kubeletAt := -1, -1
+	want := `bash /usr/local/bin/etcd-domain-cert.sh "apps.192.0.2.1.nip.io" || true`
 	for i, cmd := range config.RunCmd {
-		if strings.Contains(cmd, "etcd-domain-cert.sh") && certAt == -1 {
+		if cmd == want && certAt == -1 {
 			certAt = i
 		}
 		if strings.Contains(cmd, "systemctl enable --now kubelet") {
@@ -147,7 +148,7 @@ func TestCloudConfigContainsEtcdCert(t *testing.T) {
 		}
 	}
 	if certAt == -1 {
-		t.Errorf("runcmd does not invoke the cert script, got %v", config.RunCmd)
+		t.Errorf("runcmd does not invoke the cert script with the floating IP, want %q, got %v", want, config.RunCmd)
 	}
 	if kubeletAt == -1 || certAt < kubeletAt {
 		t.Errorf("cert wiring (runcmd[%d]) must run after kubelet (runcmd[%d])", certAt, kubeletAt)
