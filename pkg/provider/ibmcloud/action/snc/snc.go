@@ -24,8 +24,8 @@ import (
 	"github.com/redhat-developer/mapt/pkg/util"
 	"github.com/redhat-developer/mapt/pkg/util/file"
 	"github.com/redhat-developer/mapt/pkg/util/logging"
-	"github.com/redhat-developer/mapt/pkg/util/ssh"
 	resourcesUtil "github.com/redhat-developer/mapt/pkg/util/resources"
+	"github.com/redhat-developer/mapt/pkg/util/ssh"
 )
 
 var kubeconfigURLPattern = regexp.MustCompile(`https://api\.crc\.testing:\d+`)
@@ -34,12 +34,14 @@ var kubeconfigURLPattern = regexp.MustCompile(`https://api\.crc\.testing:\d+`)
 var cloudConfigTemplate []byte
 
 type dataValues struct {
-	Username         string
-	PubKey           string
-	PublicIP         string
-	PullSecretB64    string
+	Username          string
+	PubKey            string
+	PublicIP          string
+	PullSecretB64     string
 	KubeAdminPassword string
 	DeveloperPassword string
+	EtcdSurgeryScript string
+	EtcdCertScript    string
 }
 
 type sncRequest struct {
@@ -518,6 +520,8 @@ func (r *sncRequest) userData(
 				PullSecretB64:     psB64,
 				KubeAdminPassword: args[2].(string),
 				DeveloperPassword: args[3].(string),
+				EtcdSurgeryScript: apiSNC.EtcdSurgeryScript(),
+				EtcdCertScript:    apiSNC.EtcdCertScript(),
 			}
 			rawCC, err := file.Template(data, string(cloudConfigTemplate))
 			if err != nil {
