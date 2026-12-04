@@ -4,7 +4,7 @@ kind: Task
 metadata:
   name: infra-ibmcloud-ocp-snc
   labels:
-    app.kubernetes.io/version: "1.0.0-dev"
+    app.kubernetes.io/version: "0.14.8"
   annotations:
     tekton.dev/pipelines.minVersion: "0.44.x"
     tekton.dev/categories: infrastructure
@@ -316,7 +316,7 @@ spec:
           echo "Secret name ${CLUSTER_ACCESS_SECRET_NAME} is free"
         fi
     - name: provisioner
-      image: quay.io/redhat-developer/mapt:v1.0.0-dev
+      image: quay.io/redhat-developer/mapt:v0.14.8
       imagePullPolicy: Always
       env:
         - name: HOME
