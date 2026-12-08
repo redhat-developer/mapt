@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,13 +114,17 @@ func TestNoProxyEntries(t *testing.T) {
 }
 
 // registerArgs runs the rendered `gitlab-runner register` command with a fake
-// gitlab-runner and returns the arguments it received, one per line.
+// gitlab-runner and returns the arguments it received, one per line. Lines that
+// start with "ENV " carry the proxy variables the command saw.
 func registerArgs(t *testing.T, snippet string) []string {
 	t.Helper()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
 	start := strings.Index(snippet, "sudo gitlab-runner register")
+	if start < 0 {
+		start = strings.Index(snippet, `sudo env "${_proxy_env[@]}" gitlab-runner register`)
+	}
 	if start < 0 {
 		t.Fatal("snippet has no gitlab-runner register command")
 	}
@@ -130,17 +135,80 @@ func registerArgs(t *testing.T, snippet string) []string {
 			break
 		}
 	}
-	register := strings.Replace(strings.Join(lines, "\n"), "sudo gitlab-runner", "fake_runner", 1)
-	script := "fake_runner() { printf '%s\\n' \"$@\"; }\n_docker_dns_args=()\n" + register + "\n"
-	path := filepath.Join(t.TempDir(), "register.sh")
+	dir := t.TempDir()
+	fake := "#!/bin/bash\nfor v in " + strings.Join(proxyKeys, " ") +
+		"; do printenv \"$v\" >/dev/null && echo \"ENV $v=$(printenv \"$v\")\"; done\nprintf '%s\\n' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gitlab-runner"), []byte(fake), 0o700); err != nil {
+		t.Fatalf("write fake gitlab-runner: %v", err)
+	}
+	script := "sudo() { \"$@\"; }\n_docker_dns_args=()\n" + proxyEnvLine(snippet) + strings.Join(lines, "\n") + "\n"
+	path := filepath.Join(dir, "register.sh")
 	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
 		t.Fatalf("write script: %v", err)
 	}
-	out, err := exec.Command("bash", path).CombinedOutput()
+	cmd := exec.Command("bash", path)
+	cmd.Env = append(cleanEnv(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("register command failed: %v\n%s", err, out)
 	}
 	return strings.Split(strings.TrimSpace(string(out)), "\n")
+}
+
+var proxyKeys = []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"}
+
+// cleanEnv is the test process environment without proxy variables, so a proxy
+// on the machine running the tests does not leak into the scripts.
+func cleanEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if key == "PATH" || slices.Contains(proxyKeys, key) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
+}
+
+// proxyEnvLine returns the rendered `_proxy_env=(...)` line, or "" without a proxy.
+func proxyEnvLine(snippet string) string {
+	for _, line := range strings.Split(snippet, "\n") {
+		if strings.HasPrefix(line, "_proxy_env=(") {
+			return line + "\n"
+		}
+	}
+	return ""
+}
+
+// proxySetup runs the rendered proxy block of the Linux snippet with /etc moved
+// under a temporary root and sudo and systemctl stubbed. It returns the root,
+// the proxy variables exported to the rest of the script, and the systemctl calls.
+func proxySetup(t *testing.T, snippet string) (root string, exported []string, systemctl []string) {
+	t.Helper()
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	start := strings.Index(snippet, "_proxy_env=(")
+	end := strings.Index(snippet, "# Download GitLab Runner")
+	if start < 0 || end < start {
+		t.Fatal("snippet has no proxy setup block")
+	}
+	// Move the files the block writes, but keep the path it writes into the drop-ins.
+	block := strings.ReplaceAll(snippet[start:end], "/etc/", "$ROOT/etc/")
+	block = strings.ReplaceAll(block, "EnvironmentFile=$ROOT/etc/", "EnvironmentFile=/etc/")
+	root = t.TempDir()
+	log := filepath.Join(root, "systemctl.log")
+	script := "set -e\nsudo() { \"$@\"; }\nsystemctl() { echo \"$*\" >> \"$LOG\"; }\n" + block +
+		"for v in " + strings.Join(proxyKeys, " ") + "; do printenv \"$v\" >/dev/null && echo \"$v=$(printenv \"$v\")\"; done\n"
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = append(cleanEnv(), "PATH="+os.Getenv("PATH"), "ROOT="+root, "LOG="+log)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("proxy setup failed: %v\n%s", err, out)
+	}
+	calls, _ := os.ReadFile(log)
+	return root, strings.Split(strings.TrimSpace(string(out)), "\n"), strings.Split(strings.TrimSpace(string(calls)), "\n")
 }
 
 func envArgs(args []string) []string {
@@ -209,5 +277,112 @@ func TestSnippetWindowsQuotesProxyEnv(t *testing.T) {
 	want := "  --env 'HTTP_PROXY=http://us''er@proxy:3128' `\n  --executor \"shell\""
 	if !strings.Contains(snippet, want) {
 		t.Errorf("Windows snippet missing %q:\n%s", want, snippet)
+	}
+}
+
+func TestSnippetLinuxProxySetup(t *testing.T) {
+	// Shell and systemd characters in the password must reach every consumer unchanged.
+	env, err := ProxyEnv(`http://user:p'a$s%40;x@proxy.example.com:3128`, "localhost,.example.com")
+	if err != nil {
+		t.Fatalf("ProxyEnv: %v", err)
+	}
+	for _, power := range []bool{false, true} {
+		t.Run(map[bool]string{false: "x86", true: "power"}[power], func(t *testing.T) {
+			args := newRunnerArgs("", Amd64)
+			if power {
+				args = newPowerArgs("us-south", testResolvers, 1450)
+			}
+			args.Env = env
+			snippet := renderSnippet(t, args)
+			if !strings.Contains(snippet, "set -e\n\n# The host reaches the internet only through the proxy") {
+				t.Fatal("the proxy setup must run first, before the runner download")
+			}
+			root, exported, calls := proxySetup(t, snippet)
+
+			// The download and the other setup steps see the proxy.
+			if !reflect.DeepEqual(exported, env) {
+				t.Errorf("exported proxy variables =\n%q\nwant\n%q", exported, env)
+			}
+			// systemd reads one KEY=VALUE per line, and only root can read the file.
+			envFile := filepath.Join(root, "etc/gitlab-runner/mapt-proxy.env")
+			data, err := os.ReadFile(envFile)
+			if err != nil {
+				t.Fatalf("read env file: %v", err)
+			}
+			if got := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"); !reflect.DeepEqual(got, env) {
+				t.Errorf("env file lines =\n%q\nwant\n%q", got, env)
+			}
+			if fi, err := os.Stat(envFile); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("env file mode = %v, want 0600 (err %v)", fi.Mode().Perm(), err)
+			}
+			for _, unit := range []string{"gitlab-runner", "podman"} {
+				dropIn, err := os.ReadFile(filepath.Join(root, "etc/systemd/system", unit+".service.d", "mapt-proxy.conf"))
+				if err != nil {
+					t.Fatalf("read %s drop-in: %v", unit, err)
+				}
+				want := "[Service]\nEnvironmentFile=/etc/gitlab-runner/mapt-proxy.env\n"
+				if string(dropIn) != want {
+					t.Errorf("%s drop-in = %q, want %q", unit, dropIn, want)
+				}
+			}
+			// The drop-ins are loaded, and a Podman service that is already running picks them up.
+			if want := []string{"daemon-reload", "try-restart podman.service"}; !reflect.DeepEqual(calls, want) {
+				t.Errorf("systemctl calls = %q, want %q", calls, want)
+			}
+		})
+	}
+}
+
+func TestSnippetLinuxRegisterUsesProxy(t *testing.T) {
+	// sudo drops the caller's environment, so register gets the proxy explicitly.
+	env, err := ProxyEnv(`http://user:p'a$s@proxy.example.com:3128`, "localhost")
+	if err != nil {
+		t.Fatalf("ProxyEnv: %v", err)
+	}
+	args := newRunnerArgs("", Amd64)
+	args.Env = env
+	var seen []string
+	for _, line := range registerArgs(t, renderSnippet(t, args)) {
+		if v, ok := strings.CutPrefix(line, "ENV "); ok {
+			seen = append(seen, v)
+		}
+	}
+	if !reflect.DeepEqual(seen, env) {
+		t.Errorf("register saw proxy variables =\n%q\nwant\n%q", seen, env)
+	}
+}
+
+func TestSnippetLinuxWithoutProxyHasNoProxySetup(t *testing.T) {
+	snippet := renderSnippet(t, newRunnerArgs("", Amd64))
+	for _, s := range []string{"_proxy_env", "mapt-proxy", "sudo env"} {
+		if strings.Contains(snippet, s) {
+			t.Errorf("snippet without a proxy contains %q", s)
+		}
+	}
+}
+
+func TestProxyVars(t *testing.T) {
+	env := []string{"HTTP_PROXY=a", "FOO=b", "no_proxy=c", "HTTP_PROXY_X=d", "https_proxy=e"}
+	want := []string{"HTTP_PROXY=a", "no_proxy=c", "https_proxy=e"}
+	if got := proxyVars(env); !reflect.DeepEqual(got, want) {
+		t.Errorf("proxyVars = %q, want %q", got, want)
+	}
+}
+
+func TestProxyEnvFitsSystemdEnvironmentFile(t *testing.T) {
+	// systemd reads EnvironmentFile values literally unless they hold whitespace or a
+	// backslash, or start with a quote. Validation must keep those out.
+	for _, proxy := range []string{
+		`http://u:p\w@proxy:3128`,
+		`http://u:p w@proxy:3128`,
+		"http://u:p\nw@proxy:3128",
+		"http://u:p\tw@proxy:3128",
+		`"http://proxy:3128"`,
+		`'http://proxy:3128'`,
+		`http://pro\xy:3128`,
+	} {
+		if _, err := ProxyEnv(proxy, ""); err == nil {
+			t.Errorf("ProxyEnv(%q) was accepted", proxy)
+		}
 	}
 }
