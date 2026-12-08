@@ -36,8 +36,10 @@ var (
 	commandCaServiceRan        = "sudo bash -c 'until oc get node --kubeconfig /opt/kubeconfig --context %s || oc get node --kubeconfig /opt/crc/kubeconfig --context system:admin; do sleep 5; done'"
 )
 
+// CommandCaServiceRan waits until the cluster answers with the context the
+// version provides. golang.org/x/mod/semver needs the leading "v".
 func CommandCaServiceRan(version string) string {
-	return fmt.Sprintf(commandCaServiceRan, util.If(semver.Compare(version, ContextAdminStarterVersion) < 0, contextSystemAdmin, contextAdmin))
+	return fmt.Sprintf(commandCaServiceRan, util.If(semver.Compare("v"+version, "v"+ContextAdminStarterVersion) < 0, contextSystemAdmin, contextAdmin))
 }
 
 type SNCArgs struct {
