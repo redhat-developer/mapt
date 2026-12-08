@@ -17,8 +17,8 @@ const (
 	cmdOpenshiftSNCDesc = "Manage an OpenShift Single Node Cluster based on OpenShift Local. This is not intended for production use"
 
 	ocpVersion        = "version"
-	ocpDefaultVersion = "4.21.0"
-	ocpVersionDesc    = "version for Openshift."
+	ocpDefaultVersion = ""
+	ocpVersionDesc    = "version for Openshift. If omitted, the latest version with a published AMI is used"
 
 	pullSecretFile              = "pull-secret-file"
 	pullSecretFileDesc          = "file path of image pull secret (download from https://console.redhat.com/openshift/create/local)"

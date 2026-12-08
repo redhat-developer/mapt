@@ -45,6 +45,16 @@ mapt ibmcloud openshift-snc create \
     --pull-secret-file /path/to/pull-secret
 ```
 
+Without `--version`, mapt uses the latest published version and logs it, for example `version not set, use latest published version 4.22.14`:
+
+```bash
+mapt ibmcloud openshift-snc create \
+    --project-name my-snc \
+    --backed-url file:///workspace \
+    --conn-details-output /tmp/snc \
+    --pull-secret-file /path/to/pull-secret
+```
+
 Reusing an existing VPC:
 
 ```bash
