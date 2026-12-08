@@ -88,7 +88,8 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (*apiSNC.SNCResults,
 		}
 		version = v
 		offeringCRN = crn
-		logging.Debugf("Auto-detected latest version: %s (CRN: %s)", version, crn)
+		logging.Infof("version not set, use latest published version %s", version)
+		logging.Debugf("Catalog offering CRN: %s", crn)
 	} else {
 		offeringName := imageName(version, args.Arch)
 		logging.Debugf("Looking up catalog offering %s", offeringName)
