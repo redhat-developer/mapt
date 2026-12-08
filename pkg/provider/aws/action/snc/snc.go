@@ -82,7 +82,6 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (_ *apiSNC.SNCResult
 	r := openshiftSNCRequest{
 		mCtx:                    mCtx,
 		prefix:                  &prefix,
-		version:                 &args.Version,
 		disableClusterReadiness: args.DisableClusterReadiness,
 		arch:                    &args.Arch,
 		pullSecretFile:          &args.PullSecretFile,
@@ -105,8 +104,18 @@ func Create(mCtxArgs *mc.ContextArgs, args *apiSNC.SNCArgs) (_ *apiSNC.SNCResult
 	if err != nil {
 		return nil, err
 	}
+	// An empty version means the latest published version for the arch
+	version := args.Version
+	if version == "" {
+		version, err = data.GetLatestSNCVersion(mCtx.Context(), *r.allocationData.Region, args.Arch, amiOwner)
+		if err != nil {
+			return nil, fmt.Errorf("detecting latest SNC version: %w", err)
+		}
+		logging.Infof("version not set, use latest published version %s", version)
+	}
+	r.version = &version
 	// check if AMI exists
-	amiName := amiName(&args.Version, &args.Arch)
+	amiName := amiName(&version, &args.Arch)
 	if err = checkAMIExists(mCtx.Context(), &amiName, r.allocationData.Region, &args.Arch); err != nil {
 		return nil, err
 	}

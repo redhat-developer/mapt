@@ -47,6 +47,17 @@ After the AMI is published and accessible by the account, we can use the followi
 
 After the above command succeeds the `kubeconfig` to access the deployed cluster will be available in `/tmp/snc/kubeconfig`
 
+`--version` is optional. Without it, mapt looks up the AMIs named `openshift-local-<version>-<arch>` in the selected region, uses the highest version, and logs it, for example `version not set, use latest published version 4.22.14`. Pre-release versions are skipped. A pinned `--version` is used as given.
+
+```
+% mapt aws openshift-snc create \
+    --spot \
+    --project-name mapt-snc \
+    --backed-url file:///home/tester/workspace \
+    --conn-details-output /tmp/snc \
+    --pull-secret-file /home/tester/Downloads/pull-secret
+```
+
 ## Profiles
 
 Profiles are optional addons that are installed on the SNC cluster after it is ready. Use the `--profile` flag to enable one or more profiles:
