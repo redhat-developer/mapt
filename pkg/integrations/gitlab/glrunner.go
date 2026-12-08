@@ -54,18 +54,19 @@ func (args *GitLabRunnerArgs) GetUserDataValues() *integrations.UserDataValues {
 		PowerVSRegion: args.PowerVSRegion,
 		PowerVSDNS:    args.PowerVSDNS,
 		PowerVSMTU:    args.PowerVSMTU,
-		RunnerEnv:     quotedEnv(args),
+		RunnerEnv:     quotedEnv(args, args.Env),
+		ProxyEnv:      quotedEnv(args, proxyVars(args.Env)),
 	}
 }
 
 // quotedEnv quotes each KEY=VALUE pair for the platform's setup script.
-func quotedEnv(args *GitLabRunnerArgs) []string {
+func quotedEnv(args *GitLabRunnerArgs, env []string) []string {
 	quote := shellQuote
 	if args.Platform != nil && *args.Platform == Windows {
 		quote = powershellQuote
 	}
-	quoted := make([]string, 0, len(args.Env))
-	for _, kv := range args.Env {
+	quoted := make([]string, 0, len(env))
+	for _, kv := range env {
 		quoted = append(quoted, quote(kv))
 	}
 	return quoted

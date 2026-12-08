@@ -44,6 +44,19 @@ func ProxyEnv(httpProxy, noProxy string) ([]string, error) {
 	return env, nil
 }
 
+// proxyVars returns the proxy variables from a KEY=VALUE list.
+func proxyVars(env []string) []string {
+	var vars []string
+	for _, kv := range env {
+		key, _, _ := strings.Cut(kv, "=")
+		switch key {
+		case "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy":
+			vars = append(vars, kv)
+		}
+	}
+	return vars
+}
+
 // validateProxyURL checks the proxy URL. Errors never show the URL: an unencoded # or ?
 // in a password moves the rest of it into the fragment or query, which Redacted keeps.
 func validateProxyURL(raw string) error {

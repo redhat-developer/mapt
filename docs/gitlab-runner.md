@@ -66,13 +66,14 @@ After obtaining the token and the project/group ID, you can deploy a runner usin
 
 Both proxy flags need `--glrunner-token`; without it no runner is set up and they are ignored.
 
-> *NOTE:* The proxy settings only reach the jobs. Downloading and registering the runner, the runner service and the image pulls made by Podman on the host use the host's own proxy configuration; see [#974](https://github.com/redhat-developer/mapt/issues/974).
+> *NOTE:* On Linux hosts the proxy settings also cover the runner setup: the runner download, `gitlab-runner register`, the `gitlab-runner` service and the image pulls made by the Podman service. Both services read them from `/etc/gitlab-runner/mapt-proxy.env` through a systemd drop-in named `mapt-proxy.conf`. On macOS and Windows hosts they only reach the jobs, and the setup uses the host's own proxy configuration; see [#974](https://github.com/redhat-developer/mapt/issues/974).
 
 > *NOTE:* The proxy URL, including any credentials in it, ends up in:
 > * the instance user data, which any process on the host can read from the cloud's instance metadata service. With `--glrunner-unsecure`, jobs run as the host login user, so job code can read it too
 > * the Pulumi state in the `--backed-url` backend, because the user data is a resource input
 > * `/var/lib/cloud/instance/user-data.txt` on Linux hosts that use cloud-init
 > * `/etc/gitlab-runner/config.toml`
+> * `/etc/gitlab-runner/mapt-proxy.env` on Linux hosts, readable by root only
 >
 > Prefer a proxy that allows clients by source address, or a credential used only for this runner. Percent-encode special characters such as `@`, `:`, `/`, `?` and `#` in a user name or password.
 
