@@ -62,6 +62,7 @@ func getRHELCreate() *cobra.Command {
 					Version:          viper.GetString(params.RhelVersion),
 					Arch:             viper.GetString(params.LinuxArch),
 					AMIID:            viper.GetString(params.AMIIDName),
+					Username:         viper.GetString(paramUsername),
 					ComputeRequest:   params.ComputeRequestArgs(),
 					SubsUsername:     viper.GetString(params.SubsUsername),
 					SubsUserpass:     viper.GetString(params.SubsUserpass),
@@ -80,6 +81,7 @@ func getRHELCreate() *cobra.Command {
 	flagSet.StringP(params.RhelVersion, "", params.RhelVersionDefault, params.RhelVersionDesc)
 	flagSet.StringP(params.LinuxArch, "", params.LinuxArchDefault, params.LinuxArchDesc)
 	flagSet.StringP(params.AMIIDName, "", "", params.AMIIDDesc)
+	flagSet.StringP(paramUsername, "", defaultUsername, paramUsernameDesc)
 	flagSet.StringP(params.SubsUsername, "", "", params.SubsUsernameDesc)
 	flagSet.StringP(params.SubsUserpass, "", "", params.SubsUserpassDesc)
 	flagSet.Bool(airgap, false, airgapDesc)
