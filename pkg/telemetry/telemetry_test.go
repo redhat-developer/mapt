@@ -184,7 +184,10 @@ func TestEmitterPayloadAndEndpoint(t *testing.T) {
 	client := newTestClient(t)
 	client.endpoint = server.URL + capturePath
 	client.apiKey = "test-token"
-	done := client.Emit(Event{InstallID: "test-install", Version: "v1.2.3", Command: "mapt aws hosts create"})
+	done := client.Emit(Event{
+		InstallID: "test-install", Version: "v1.2.3", Command: "mapt aws hosts create",
+		Success: true, DurationMs: 1500,
+	})
 	client.Wait(done, time.Second)
 
 	var payload receivedPayload
@@ -199,6 +202,8 @@ func TestEmitterPayloadAndEndpoint(t *testing.T) {
 	wantProperties := map[string]any{
 		"mapt_version":   "v1.2.3",
 		"command":        "mapt aws hosts create",
+		"result":         "success",
+		"duration_ms":    float64(1500),
 		"os":             runtime.GOOS,
 		"arch":           runtime.GOARCH,
 		"$geoip_disable": true,
@@ -276,6 +281,149 @@ func TestUncountedCommandsDoNotNoticeOrPersist(t *testing.T) {
 	}
 }
 
+func TestEventPropertiesResultErrorAndDuration(t *testing.T) {
+	success := Event{
+		InstallID: "test-install", Version: "v1.2.3", Command: "mapt aws hosts create",
+		Success: true, DurationMs: 4321,
+	}
+	props := eventProperties(success)
+	if props["result"] != "success" {
+		t.Fatalf("result = %v, want success", props["result"])
+	}
+	if _, ok := props["error"]; ok {
+		t.Fatal("successful run carries an error property")
+	}
+	if props["duration_ms"] != int64(4321) {
+		t.Fatalf("duration_ms = %v, want 4321", props["duration_ms"])
+	}
+
+	failed := success
+	failed.Success = false
+	failed.Error = strings.Repeat("x", 600) + "é"
+	props = eventProperties(failed)
+	if props["result"] != "failure" {
+		t.Fatalf("result = %v, want failure", props["result"])
+	}
+	errText, ok := props["error"].(string)
+	if !ok {
+		t.Fatalf("error property = %#v, want a string", props["error"])
+	}
+	runes := []rune(errText)
+	if len(runes) != maxErrorChars+1 || runes[len(runes)-1] != '…' {
+		t.Fatalf("error property has %d runes and ends with %q, want %d runes plus an ellipsis",
+			len(runes), string(runes[len(runes)-1]), maxErrorChars)
+	}
+
+	failed.Error = "short failure"
+	props = eventProperties(failed)
+	if props["error"] != "short failure" {
+		t.Fatalf("error property = %v, want the untruncated message", props["error"])
+	}
+}
+
+func TestEventPropertiesSpot(t *testing.T) {
+	noSpot := eventProperties(Event{InstallID: "test-install", Success: true})
+	for _, key := range []string{"spot", "spot_price", "spot_instance_types", "spot_region", "spot_az"} {
+		if _, ok := noSpot[key]; ok {
+			t.Fatalf("non-spot run carries %q", key)
+		}
+	}
+
+	event := Event{
+		InstallID: "test-install", Success: true,
+		SpotRequested: &SpotRequested{
+			Tolerance:       "low",
+			IncreaseRate:    30,
+			ExcludedRegions: []string{"us-east-1", "us-west-2"},
+		},
+		SpotResult: &SpotResult{
+			Price:         0.12,
+			InstanceTypes: []string{"m6i.large", "m5.large"},
+			Region:        "eu-west-1",
+			AZ:            "eu-west-1a",
+		},
+	}
+	props := eventProperties(event)
+	if props["spot"] != true {
+		t.Fatalf("spot = %v, want true", props["spot"])
+	}
+	if props["spot_eviction_tolerance"] != "low" {
+		t.Fatalf("spot_eviction_tolerance = %v, want low", props["spot_eviction_tolerance"])
+	}
+	if props["spot_increase_rate"] != 30 {
+		t.Fatalf("spot_increase_rate = %v, want 30", props["spot_increase_rate"])
+	}
+	if got := props["spot_excluded_regions"]; !reflect.DeepEqual(got, []string{"us-east-1", "us-west-2"}) {
+		t.Fatalf("spot_excluded_regions = %#v", got)
+	}
+	if props["spot_price"] != 0.12 {
+		t.Fatalf("spot_price = %v, want 0.12", props["spot_price"])
+	}
+	if got := props["spot_instance_types"]; !reflect.DeepEqual(got, []string{"m6i.large", "m5.large"}) {
+		t.Fatalf("spot_instance_types = %#v", got)
+	}
+	if props["spot_region"] != "eu-west-1" || props["spot_az"] != "eu-west-1a" {
+		t.Fatalf("spot_region = %v, spot_az = %v", props["spot_region"], props["spot_az"])
+	}
+
+	// A spot run whose allocation never completed keeps the request but has
+	// no selection: empty region and machine types are omitted.
+	requestOnly := event
+	requestOnly.SpotResult = &SpotResult{Price: 0.12}
+	props = eventProperties(requestOnly)
+	if _, ok := props["spot_instance_types"]; ok {
+		t.Fatal("empty machine types were sent")
+	}
+	if _, ok := props["spot_region"]; ok {
+		t.Fatal("empty region was sent")
+	}
+	if props["spot_price"] != 0.12 {
+		t.Fatalf("spot_price = %v, want 0.12", props["spot_price"])
+	}
+}
+
+func TestSpotResultRidesTheNextEmissionOnly(t *testing.T) {
+	received := make(chan map[string]any, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Properties map[string]any `json:"properties"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode payload: %v", err)
+		}
+		received <- payload.Properties
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t)
+	client.endpoint = server.URL + capturePath
+
+	SetSpotResult(SpotResult{
+		Price: 0.07, InstanceTypes: []string{"m6i.large"}, Region: "eu-west-1", AZ: "eu-west-1a",
+	})
+	client.Wait(client.Emit(Event{InstallID: "test-install", Success: true}), time.Second)
+	select {
+	case props := <-received:
+		if props["spot_price"] != 0.07 || props["spot_az"] != "eu-west-1a" {
+			t.Fatalf("first emission spot properties = %#v", props)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server did not receive the first telemetry request")
+	}
+
+	// The recorded selection is consumed by the first emission.
+	client.Wait(client.Emit(Event{InstallID: "test-install", Success: true}), time.Second)
+	select {
+	case props := <-received:
+		if _, ok := props["spot_price"]; ok {
+			t.Fatalf("second emission re-sent the spot selection: %#v", props)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server did not receive the second telemetry request")
+	}
+}
+
 func TestVersionPrefersBuildTimeInjection(t *testing.T) {
 	original := version
 	defer func() { version = original }()
@@ -338,4 +486,3 @@ func seedState(t *testing.T, client *Client, state string) {
 		t.Fatalf("unknown test state %q", state)
 	}
 }
-

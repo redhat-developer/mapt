@@ -7,6 +7,7 @@ import (
 	cr "github.com/redhat-developer/mapt/pkg/provider/api/compute-request"
 	spotTypes "github.com/redhat-developer/mapt/pkg/provider/api/spot"
 	"github.com/redhat-developer/mapt/pkg/provider/azure/data"
+	"github.com/redhat-developer/mapt/pkg/telemetry"
 	"github.com/redhat-developer/mapt/pkg/util/logging"
 )
 
@@ -75,6 +76,11 @@ func Allocation(mCtx *mc.Context, args *AllocationArgs) (*AllocationResult, erro
 					bsc.HostingPlace, diskControllerType)
 			}
 		}
+		telemetry.SetSpotResult(telemetry.SpotResult{
+			Price:         bsc.Price,
+			InstanceTypes: bsc.ComputeType,
+			Region:        bsc.HostingPlace,
+		})
 		return &AllocationResult{
 			ImageRef:     ir,
 			Location:     &bsc.HostingPlace,

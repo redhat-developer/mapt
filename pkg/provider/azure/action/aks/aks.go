@@ -20,6 +20,7 @@ import (
 	"github.com/redhat-developer/mapt/pkg/provider/azure"
 	"github.com/redhat-developer/mapt/pkg/provider/azure/data"
 	"github.com/redhat-developer/mapt/pkg/provider/util/output"
+	"github.com/redhat-developer/mapt/pkg/telemetry"
 	"github.com/redhat-developer/mapt/pkg/util"
 	"github.com/redhat-developer/mapt/pkg/util/logging"
 	resourcesUtil "github.com/redhat-developer/mapt/pkg/util/resources"
@@ -333,6 +334,11 @@ func (r *aksRequest) userPoolSelection() (*poolSelection, error) {
 		vmSize = bsc.ComputeType[0]
 	}
 	price := bsc.Price
+	telemetry.SetSpotResult(telemetry.SpotResult{
+		Price:         bsc.Price,
+		InstanceTypes: []string{vmSize},
+		Region:        bsc.HostingPlace,
+	})
 	return &poolSelection{
 		location: bsc.HostingPlace,
 		vmSize:   vmSize,

@@ -99,7 +99,7 @@ func (c *Client) Resolve(overrides Overrides, commandPath string, counted bool) 
 
 	// No persisted choice: telemetry is on by default. Announce it once and
 	// record the choice, so the notice is not repeated on later runs.
-	if _, err := fmt.Fprintln(c.stderr, "mapt collects anonymous usage statistics: the command run, mapt version, OS and architecture, and a random installation id. The data is used only for aggregate statistics and nothing else. No arguments, logs, personal identifiers, or cloud details are sent. If you do not want to share it, set MAPT_TELEMETRY=0 or DO_NOT_TRACK=1 — see https://github.com/redhat-developer/mapt#telemetry for permanent opt-out."); err != nil {
+	if _, err := fmt.Fprintln(c.stderr, "mapt collects anonymous usage statistics: the command run, mapt version, OS and architecture, a random installation id, whether the command succeeded and how long it ran, the error message when it fails, and for spot provisioning the spot settings in effect and the selection made (price, machine types, region and availability zone). The data is used only for aggregate statistics. If you do not want to share it, set MAPT_TELEMETRY=0 or DO_NOT_TRACK=1 — see https://github.com/redhat-developer/mapt#telemetry for permanent opt-out."); err != nil {
 		return Decision{}, err
 	}
 	enabled := true
