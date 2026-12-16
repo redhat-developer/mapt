@@ -199,7 +199,7 @@ mapt --help
 
 ## Telemetry
 
-mapt collects anonymous usage statistics to understand adoption: the command path, mapt version, operating system, architecture, and a random installation ID. The data is used only for aggregate statistics and nothing else. mapt does not send command arguments, logs, personal identifiers, or cloud details. A one-time notice is printed on the first run.
+mapt collects anonymous usage statistics to understand adoption and reliability: the command path, mapt version, operating system, architecture, a random installation ID, whether the command succeeded and how long it ran, and the error message when it fails (truncated). For spot provisioning it also records the spot settings in effect (eviction tolerance, price increase rate, excluded regions) and the selection mapt made on your behalf (bid price, machine types, region and availability zone), so savings from spot machines can be measured in aggregate. The data is used only for aggregate statistics. mapt does not send other command arguments, logs, or personal identifiers. A one-time notice is printed on the first run.
 
 Telemetry is enabled by default. To opt out, pass `--no-telemetry` or set `MAPT_TELEMETRY=0` or `DO_NOT_TRACK=1` — set the variable in your shell profile to make it permanent, or set `"enabled": false` in `~/.mapt/telemetry.json` to opt out via config file. Deleting that file resets your installation ID.
 

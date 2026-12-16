@@ -7,6 +7,7 @@ import (
 	cr "github.com/redhat-developer/mapt/pkg/provider/api/compute-request"
 	spotTypes "github.com/redhat-developer/mapt/pkg/provider/api/spot"
 	"github.com/redhat-developer/mapt/pkg/provider/gcp/data"
+	"github.com/redhat-developer/mapt/pkg/telemetry"
 	"github.com/redhat-developer/mapt/pkg/util"
 	"github.com/redhat-developer/mapt/pkg/util/logging"
 )
@@ -42,6 +43,13 @@ func allocationSpot(mCtx *mc.Context, args *AllocationArgs) (*AllocationResult, 
 
 	logging.Debugf("spot allocation: zone=%s, types=%v, price=%.4f",
 		sr.AvailabilityZone, sr.ComputeType, sr.Price)
+
+	telemetry.SetSpotResult(telemetry.SpotResult{
+		Price:         sr.Price,
+		InstanceTypes: sr.ComputeType,
+		Region:        sr.HostingPlace,
+		AZ:            sr.AvailabilityZone,
+	})
 
 	return &AllocationResult{
 		Region:       sr.HostingPlace,

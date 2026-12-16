@@ -120,15 +120,46 @@ func attachMiddleware(names []string, cmd *cobra.Command) {
 func executeWithLogging(fullCmd string, input func(cmd *cobra.Command, args []string) error) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		logging.Debugf("running '%s'", fullCmd)
+		started := time.Now()
 		err := input(cmd, args)
 		if telemetryDecision.Enabled && !isExcludedTelemetryCommand(fullCmd) {
 			telemetryDone = telemetryClient.Emit(telemetry.Event{
-				InstallID: telemetryDecision.InstallID,
-				Version:   telemetry.Version(),
-				Command:   fullCmd,
+				InstallID:     telemetryDecision.InstallID,
+				Version:       telemetry.Version(),
+				Command:       fullCmd,
+				Success:       err == nil,
+				Error:         errorMessage(err),
+				DurationMs:    time.Since(started).Milliseconds(),
+				SpotRequested: spotRequested(cmd),
 			})
 		}
 		return err
+	}
+}
+
+func errorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// spotRequested reads the spot flags of the command that just ran, so a run
+// asking for spot machines is visible in telemetry even when provisioning
+// fails before a spot option is selected. Commands without spot flags report
+// no spot request.
+func spotRequested(cmd *cobra.Command) *telemetry.SpotRequested {
+	enabled, err := cmd.Flags().GetBool(params.Spot)
+	if err != nil || !enabled {
+		return nil
+	}
+	tolerance, _ := cmd.Flags().GetString(params.SpotEvictionTolerance)
+	increaseRate, _ := cmd.Flags().GetInt(params.SpotIncreaseRate)
+	excludedRegions, _ := cmd.Flags().GetStringSlice(params.SpotExcludedRegions)
+	return &telemetry.SpotRequested{
+		Tolerance:       tolerance,
+		IncreaseRate:    increaseRate,
+		ExcludedRegions: excludedRegions,
 	}
 }
 
