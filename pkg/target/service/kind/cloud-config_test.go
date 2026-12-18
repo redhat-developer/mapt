@@ -130,3 +130,69 @@ func TestCloudConfigUsesAbsoluteKubeconfigPath(t *testing.T) {
 		t.Errorf("the cloud config is not valid YAML: %v", err)
 	}
 }
+
+func TestKubectlVersion(t *testing.T) {
+	tests := []struct {
+		image   string
+		want    string
+		wantErr bool
+	}{
+		{image: "kindest/node:v1.32.11@sha256:5fc52d52a7b9574015299724bd68f183702956aa4a2116ae75a63cb574b35af8", want: "v1.32.11"},
+		{image: "kindest/node:v1.37.0", want: "v1.37.0"},
+		{image: "registry.example.com:5000/kindest/node:v1.30.13", want: "v1.30.13"},
+		{image: "kindest/node", wantErr: true},
+		{image: "registry.example.com:5000/kindest/node", wantErr: true},
+		{image: "kindest/node:latest", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.image, func(t *testing.T) {
+			got, err := (&CloudConfigArgs{KindImage: tt.image}).KubectlVersion()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("KubectlVersion() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("KubectlVersion() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestCloudConfigInstallsKubectlOfTheNodeImage checks that the kubectl client
+// follows the Kubernetes version of the cluster (--version), not the latest
+// kubectl packaged by Fedora.
+func TestCloudConfigInstallsKubectlOfTheNodeImage(t *testing.T) {
+	for _, k8s := range []string{"v1.32", "v1.37"} {
+		images := KindK8sVersions[k8s]
+		ccB64, err := (&CloudConfigArgs{
+			Arch:        Arm64,
+			KindVersion: images.KindVersion,
+			KindImage:   images.KindImage,
+			PublicIP:    "192.0.2.10",
+			Username:    "fedora",
+		}).CloudConfig()
+		if err != nil {
+			t.Fatalf("CloudConfig() error = %v", err)
+		}
+		raw, err := base64.StdEncoding.DecodeString(*ccB64)
+		if err != nil {
+			t.Fatalf("the cloud config is not valid base64: %v", err)
+		}
+		cc := string(raw)
+		version, _ := (&CloudConfigArgs{KindImage: images.KindImage}).KubectlVersion()
+		want := "https://dl.k8s.io/release/" + version + "/bin/linux/arm64/kubectl"
+		if !strings.Contains(cc, want) {
+			t.Errorf("%s: the cloud config does not download %s", k8s, want)
+		}
+		for _, unpinned := range []string{"dnf install -y podman kubectl", "stable.txt"} {
+			if strings.Contains(cc, unpinned) {
+				t.Errorf("%s: the cloud config installs an unpinned kubectl (%q)", k8s, unpinned)
+			}
+		}
+	}
+}
+
+func TestCloudConfigFailsWithoutKubectlVersion(t *testing.T) {
+	if _, err := (&CloudConfigArgs{KindImage: "kindest/node"}).CloudConfig(); err == nil {
+		t.Error("CloudConfig() did not fail for a kind image without a version tag")
+	}
+}
