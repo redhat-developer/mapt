@@ -45,6 +45,18 @@ func (args *CloudConfigArgs) CloudConfig() (*string, error) {
 	return &ccB64, nil
 }
 
+// KubectlVersion returns the Kubernetes version of the kind node image
+// (kindest/node:v1.32.11@sha256:... -> v1.32.11). The cloud config installs
+// this kubectl version, so the client matches the cluster.
+func (args *CloudConfigArgs) KubectlVersion() (string, error) {
+	image, _, _ := strings.Cut(args.KindImage, "@")
+	i := strings.LastIndex(image, ":")
+	if i < 0 || !strings.HasPrefix(image[i+1:], "v") || strings.Contains(image[i+1:], "/") {
+		return "", fmt.Errorf("cannot get the Kubernetes version from the kind image %q", args.KindImage)
+	}
+	return image[i+1:], nil
+}
+
 func ParseExtraPortMappings(extraPortMappingsJSON string) ([]PortMapping, error) {
 	if extraPortMappingsJSON == "" {
 		return []PortMapping{}, nil

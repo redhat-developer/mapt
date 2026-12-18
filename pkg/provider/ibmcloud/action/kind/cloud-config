@@ -43,7 +43,8 @@ write_files:
 runcmd:
   - apt-get update -y
   - apt-get install -y podman
-  - bash -c "curl -sSLo /usr/local/bin/kubectl https://dl.k8s.io/release/$(curl -sSL https://dl.k8s.io/release/stable.txt)/bin/linux/{{ .Arch }}/kubectl && chmod +x /usr/local/bin/kubectl"
+  - curl -fsSL --output-dir /usr/local/bin -O https://dl.k8s.io/release/{{ .KubectlVersion }}/bin/linux/{{ .Arch }}/kubectl
+  - chmod +x /usr/local/bin/kubectl
   - sysctl fs.inotify.max_user_watches=524288
   - sysctl fs.inotify.max_user_instances=512
   - curl -Lo /usr/local/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/{{ .KindVersion }}/kind-linux-{{ .Arch }}
@@ -99,6 +100,12 @@ runcmd:
       ELAPSED=$(( $(date +%s) - START ))
       if [ "$ELAPSED" -gt "$MAX_WAIT" ]; then
         echo "ERROR: control-plane readiness timeout after ${MAX_WAIT}s"
+        echo "=== kube-system pods ==="
+        kubectl get pods -n kube-system -o wide --request-timeout=5s || true
+        echo "=== control-plane pods ==="
+        kubectl describe pods -n kube-system -l tier=control-plane --request-timeout=5s || true
+        echo "=== kubelet log (last 50 lines) ==="
+        podman exec kind-mapt-control-plane journalctl -u kubelet --no-pager -n 50 || true
         exit 1
       fi
       ALL_READY=true
