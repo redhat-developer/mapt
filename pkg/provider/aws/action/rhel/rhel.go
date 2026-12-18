@@ -37,6 +37,7 @@ type RHELArgs struct {
 	Version        string
 	Arch           string
 	AMIID          string
+	Username       string
 	ComputeRequest *cr.ComputeRequestArgs
 	SubsUsername   string
 	SubsUserpass   string
@@ -55,6 +56,7 @@ type rhelRequest struct {
 	version        *string
 	arch           *string
 	amiID          *string
+	username       *string
 	spot           bool
 	subsUsername   *string
 	subsUserpass   *string
@@ -98,12 +100,14 @@ func Create(mCtxArgs *mc.ContextArgs, args *RHELArgs) (err error) {
 		return fmt.Errorf("--ami-id and --spot are mutually exclusive")
 	}
 	prefix := util.If(len(args.Prefix) > 0, args.Prefix, "main")
+	username := util.If(len(args.Username) > 0, args.Username, amiUserDefault)
 	r := rhelRequest{
 		mCtx:             mCtx,
 		prefix:           &prefix,
 		version:          &args.Version,
 		arch:             &args.Arch,
 		amiID:            &args.AMIID,
+		username:         &username,
 		timeout:          &args.Timeout,
 		subsUsername:     &args.SubsUsername,
 		subsUserpass:     &args.SubsUserpass,
@@ -269,7 +273,7 @@ func (r *rhelRequest) deploy(ctx *pulumi.Context) error {
 		SNCProfile:   *r.profileSNC,
 		SubsUsername: *r.subsUsername,
 		SubsPassword: *r.subsUserpass,
-		Username:     amiUserDefault}
+		Username:     *r.username}
 
 	// Generate cloud config
 	userDataB64, err := rhelCloudConfig.GenerateCloudConfig(ctx, r.mCtx.RunID())
@@ -306,7 +310,7 @@ func (r *rhelRequest) deploy(ctx *pulumi.Context) error {
 		return err
 	}
 	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputUsername),
-		pulumi.String(amiUserDefault))
+		pulumi.String(*r.username))
 	ctx.Export(fmt.Sprintf("%s-%s", *r.prefix, outputHost),
 		c.GetHostDnsName(!*r.airgap))
 	if len(*r.timeout) > 0 {
@@ -325,7 +329,7 @@ func (r *rhelRequest) deploy(ctx *pulumi.Context) error {
 		return nil
 	}
 	return c.Readiness(ctx, command.CommandCloudInitWait, *r.prefix, awsRHELDedicatedID,
-		keyResources.PrivateKey, amiUserDefault, nw.Bastion, c.Dependencies)
+		keyResources.PrivateKey, *r.username, nw.Bastion, c.Dependencies)
 }
 
 // Write exported values in context to files o a selected target folder

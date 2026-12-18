@@ -150,6 +150,9 @@ spec:
     - name: ami-id
       description: AMI ID for the source image. When set the instance will be created from this AMI instead of the default RHEL image.
       default: ""
+    - name: username
+      description: Username used for ssh access to the machine (default ec2-user). It must match the user defined by the ami.
+      default: "ec2-user"
     - name: profile-snc
       description: |
         This param will setup RHEL with SNC profile. Setting up all requirements to run https://github.com/crc-org/snc
@@ -306,6 +309,7 @@ spec:
           cmd+="--arch '$(params.arch)' "
           cmd+="--disk-size '$(params.disk-size)' "
           cmd+="--version '$(params.version)' "
+          cmd+="--username '$(params.username)' "
           if [[ "$(params.ami-id)" != "" ]]; then
             cmd+="--ami-id '$(params.ami-id)' "
           fi
