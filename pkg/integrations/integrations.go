@@ -27,6 +27,9 @@ type UserDataValues struct {
 	// RunnerEnv holds KEY=VALUE pairs for the runner's job environment, already quoted
 	// for the script they are rendered into.
 	RunnerEnv []string
+	// ProxyEnv holds the proxy KEY=VALUE pairs from RunnerEnv, quoted the same way. The
+	// setup script uses them for its own downloads and for the services it installs.
+	ProxyEnv []string
 }
 
 type IntegrationConfig interface {

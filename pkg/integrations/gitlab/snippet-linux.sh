@@ -1,5 +1,26 @@
 #!/bin/bash
 set -e
+{{- if .ProxyEnv}}
+
+# The host reaches the internet only through the proxy. Use it for the setup
+# below, and give it to the gitlab-runner service, which polls GitLab, and to
+# the Podman service, which pulls the job images. The [[runners]] environment
+# only reaches the jobs. The file holds the proxy credentials, so only root can
+# read it. Validated values have no whitespace or backslash, so systemd reads
+# each line as it is.
+_proxy_env=({{ range $i, $e := .ProxyEnv }}{{ if $i }} {{ end }}{{ $e }}{{ end }})
+export "${_proxy_env[@]}"
+sudo mkdir -p /etc/gitlab-runner
+sudo install -m 600 /dev/null /etc/gitlab-runner/mapt-proxy.env
+printf '%s\n' "${_proxy_env[@]}" | sudo tee /etc/gitlab-runner/mapt-proxy.env > /dev/null
+for _unit in gitlab-runner podman; do
+    sudo mkdir -p "/etc/systemd/system/${_unit}.service.d"
+    printf '[Service]\nEnvironmentFile=/etc/gitlab-runner/mapt-proxy.env\n' \
+        | sudo tee "/etc/systemd/system/${_unit}.service.d/mapt-proxy.conf" > /dev/null
+done
+sudo systemctl daemon-reload
+sudo systemctl try-restart podman.service
+{{- end}}
 
 # Download GitLab Runner
 curl -L -o /tmp/gitlab-runner "{{ .CliURL }}"
@@ -343,7 +364,7 @@ _pow_ensure_network "$PODMAN_NET_NAME" "$PODMAN_NET_MTU"
 
 # Register runner using docker executor backed by Podman
 # --docker-privileged is required for Podman: containers need CAP_SYS_ADMIN to mount /proc
-sudo gitlab-runner register \
+sudo {{ if .ProxyEnv }}env "${_proxy_env[@]}" {{ end }}gitlab-runner register \
   --non-interactive \
   --url "{{ .RepoURL }}" \
   --token "{{ .Token }}" \
