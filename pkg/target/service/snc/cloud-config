@@ -3,6 +3,10 @@ runcmd:
   # Resize the XFS filesystem on /sysroot
   - mount -o remount,rw /sysroot
   - xfs_growfs /sysroot
+  # Rewrite ingresses.config/cluster spec.domain in etcd while the API
+  # server is not running yet. Best effort: on any failure the normal
+  # boot continues unchanged.
+  - bash /usr/local/bin/etcd-domain-surgery.sh "apps.{{ .PublicIP }}.nip.io" || true
   - systemctl enable --now kubelet
   - export PS=$(podman run --rm docker.io/amazon/aws-cli ssm get-parameter --name "{{ .SSMPullSecretName }}" --with-decryption --query "Parameter.Value" --output text)
   - echo ${PS} > /opt/crc/pull-secret
@@ -15,6 +19,10 @@ runcmd:
   - chmod 0644 /opt/crc/pass_developer
   - echo "{{ .PublicIP }}" > /opt/crc/eip
   - chmod 0644 /opt/crc/eip
+  # Complete the etcd surgery's certificate chain once the API server is
+  # up: wire the serving certificate to the router. Best effort, and
+  # must not wait for full readiness.
+  - bash /usr/local/bin/etcd-domain-cert.sh || true
 write_files:
 - path: /home/core/.ssh/authorized_keys
   content: {{ .PubKey }}
@@ -30,3 +38,13 @@ write_files:
   owner: root:root
   path: /etc/sysconfig/crc-env
   permissions: '0644'
+- path: /usr/local/bin/etcd-domain-surgery.sh
+  content: |
+{{ .EtcdSurgeryScript }}
+  owner: root:root
+  permissions: '0755'
+- path: /usr/local/bin/etcd-domain-cert.sh
+  content: |
+{{ .EtcdCertScript }}
+  owner: root:root
+  permissions: '0755'
