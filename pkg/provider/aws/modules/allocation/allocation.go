@@ -8,6 +8,7 @@ import (
 	spotTypes "github.com/redhat-developer/mapt/pkg/provider/api/spot"
 	"github.com/redhat-developer/mapt/pkg/provider/aws/data"
 	"github.com/redhat-developer/mapt/pkg/provider/aws/modules/spot"
+	"github.com/redhat-developer/mapt/pkg/telemetry"
 	"github.com/redhat-developer/mapt/pkg/util"
 	"golang.org/x/exp/slices"
 )
@@ -78,6 +79,12 @@ func allocationSpot(mCtx *mc.Context,
 	if err != nil {
 		return nil, err
 	}
+	telemetry.SetSpotResult(telemetry.SpotResult{
+		Price:         so.Price,
+		InstanceTypes: so.InstanceType,
+		Region:        so.Region,
+		AZ:            so.AvailabilityZone,
+	})
 	return &AllocationResult{
 		Region:        &so.Region,
 		AZ:            &so.AvailabilityZone,

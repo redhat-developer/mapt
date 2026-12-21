@@ -16,46 +16,46 @@ import (
 )
 
 const (
-	ProjectName                 string = "project-name"
-	ProjectNameDesc             string = "project name to identify the instance of the stack"
-	BackedURL                   string = "backed-url"
-	BackedURLDesc               string = "backed for stack state. (local) file:///path/subpath (s3) s3://existing-bucket, (ibm cos) cos://existing-bucket, (azure) azblob://existing-blobcontainer. See more https://www.pulumi.com/docs/iac/concepts/state-and-backends/#using-a-self-managed-backend"
-	ConnectionDetailsOutput     string = "conn-details-output"
-	ConnectionDetailsOutputDesc string = "path to export host connection information (host, username and privateKey)"
-	Debug                       string = "debug"
-	DebugDesc                   string = "Enable debug traces and set verbosity to max. Typically to get information to troubleshooting an issue."
-	DebugLevel                  string = "debug-level"
-	DebugLevelDefault           uint   = 3
-	DebugLevelDesc              string = "Set the level of verbosity on debug. You can set from minimum 1 to max 9."
-	LinuxArch                   string = "arch"
-	LinuxArchDesc               string = "architecture for the machine. Allowed x86_64 or arm64"
-	LinuxArchDefault            string = "x86_64"
-	SupportedHostID             string = "host-id"
-	SupportedHostIDDesc         string = "host id from supported hosts list"
-	AvailabilityZones           string = "availability-zones"
-	AvailabilityZonesDesc       string = "List of comma separated azs to check. If empty all will be searched"
-	RHMajorVersion              string = "rh-major-version"
-	RHMajorVersionDesc          string = "major version for rhel image 7, 8 or 9"
-	RHSubcriptionUsername       string = "rh-subscription-username"
-	RHSubcriptionUsernameDesc   string = "username for rhel subcription"
-	RHSubcriptionPassword       string = "rh-subscription-password"
-	RHSubcriptionPasswordDesc   string = "password for rhel subcription"
-	FedoraMajorVersion          string = "fedora-major-version"
-	FedoraMajorVersionDesc      string = "major version for fedora image 36, 37, ..."
-	MacOSMajorVersion           string = "macos-major-version"
-	MacOSMajorVersionDesc       string = "major version for macos image 12, 13, ..."
-	AMIIDName                   string = "ami-id"
-	AMIIDDesc                   string = "id for the source ami"
-	AMINameName                 string = "ami-name"
-	AMINameDesc                 string = "name for the source ami"
-	AMISourceRegion             string = "ami-region"
-	AMISourceRegionDesc         string = "region for the ami to be copied worldwide"
-	Tags                        string = "tags"
-	TagsDesc                    string = "tags to add on each resource (--tags name1=value1,name2=value2)"
-	GHActionsRunnerTokenDesc    string = "Token needed for registering the Github Actions Runner token"
-	GHActionsRunnerRepoDesc     string = "Full URL of the repository where the Github Actions Runner should be registered"
-	GHActionsRunnerOrgDesc      string = "GitHub organization name where the runner should be registered (mutually exclusive with --ghactions-runner-repo)"
-	GHActionsRunnerLabelsDesc   string = "List of labels separated by comma to be added to the self-hosted runner"
+	ProjectName                  string = "project-name"
+	ProjectNameDesc              string = "project name to identify the instance of the stack"
+	BackedURL                    string = "backed-url"
+	BackedURLDesc                string = "backed for stack state. (local) file:///path/subpath (s3) s3://existing-bucket, (ibm cos) cos://existing-bucket, (azure) azblob://existing-blobcontainer. See more https://www.pulumi.com/docs/iac/concepts/state-and-backends/#using-a-self-managed-backend"
+	ConnectionDetailsOutput      string = "conn-details-output"
+	ConnectionDetailsOutputDesc  string = "path to export host connection information (host, username and privateKey)"
+	Debug                        string = "debug"
+	DebugDesc                    string = "Enable debug traces and set verbosity to max. Typically to get information to troubleshooting an issue."
+	DebugLevel                   string = "debug-level"
+	DebugLevelDefault            uint   = 3
+	DebugLevelDesc               string = "Set the level of verbosity on debug. You can set from minimum 1 to max 9."
+	LinuxArch                    string = "arch"
+	LinuxArchDesc                string = "architecture for the machine. Allowed x86_64 or arm64"
+	LinuxArchDefault             string = "x86_64"
+	SupportedHostID              string = "host-id"
+	SupportedHostIDDesc          string = "host id from supported hosts list"
+	AvailabilityZones            string = "availability-zones"
+	AvailabilityZonesDesc        string = "List of comma separated azs to check. If empty all will be searched"
+	RHMajorVersion               string = "rh-major-version"
+	RHMajorVersionDesc           string = "major version for rhel image 7, 8 or 9"
+	RHSubcriptionUsername        string = "rh-subscription-username"
+	RHSubcriptionUsernameDesc    string = "username for rhel subcription"
+	RHSubcriptionPassword        string = "rh-subscription-password"
+	RHSubcriptionPasswordDesc    string = "password for rhel subcription"
+	FedoraMajorVersion           string = "fedora-major-version"
+	FedoraMajorVersionDesc       string = "major version for fedora image 36, 37, ..."
+	MacOSMajorVersion            string = "macos-major-version"
+	MacOSMajorVersionDesc        string = "major version for macos image 12, 13, ..."
+	AMIIDName                    string = "ami-id"
+	AMIIDDesc                    string = "id for the source ami"
+	AMINameName                  string = "ami-name"
+	AMINameDesc                  string = "name for the source ami"
+	AMISourceRegion              string = "ami-region"
+	AMISourceRegionDesc          string = "region for the ami to be copied worldwide"
+	Tags                         string = "tags"
+	TagsDesc                     string = "tags to add on each resource (--tags name1=value1,name2=value2)"
+	GHActionsRunnerTokenDesc     string = "Token needed for registering the Github Actions Runner token"
+	GHActionsRunnerRepoDesc      string = "Full URL of the repository where the Github Actions Runner should be registered"
+	GHActionsRunnerOrgDesc       string = "GitHub organization name where the runner should be registered (mutually exclusive with --ghactions-runner-repo)"
+	GHActionsRunnerLabelsDesc    string = "List of labels separated by comma to be added to the self-hosted runner"
 	GHActionsRunnerEphemeralDesc string = "Configure the runner as ephemeral: it executes a single job then deregisters automatically"
 
 	GHActionsRunnerJITConfigFileDesc string = "Path to a file holding a just-in-time runner config (base64, from the GitHub API). The runner takes one job and GitHub then removes it. Not combinable with the token, App, labels or ephemeral options"
@@ -108,8 +108,8 @@ const (
 	glRunnerURLDefault    string = "https://gitlab.com"
 	glRunnerTags          string = "glrunner-tags"
 	glRunnerTagsDesc      string = "List of tags separated by comma to be added to the self-hosted runner"
-	glRunnerUnsecure string = "glrunner-unsecure"
-	glRunnerUnsecureDesc string = "when set, the runner service runs as the default OS user instead of a dedicated system account; by default a locked-down gitlab-runner system user is created"
+	glRunnerUnsecure      string = "glrunner-unsecure"
+	glRunnerUnsecureDesc  string = "when set, the runner service runs as the default OS user instead of a dedicated system account; by default a locked-down gitlab-runner system user is created"
 
 	glRunnerHTTPProxy     string = "glrunner-http-proxy"
 	glRunnerHTTPProxyDesc string = "HTTP proxy URL for the runner's jobs (e.g., http://proxy.example.com:3128). Sets HTTP_PROXY and HTTPS_PROXY in upper and lower case"
@@ -151,8 +151,8 @@ const (
 	RhelAIAutoStartDesc       string = "automatically configure and start RHAIIS after provisioning"
 	RhelAIExposePorts         string = "expose-ports"
 	RhelAIExposePortsDesc     string = "comma-separated list of ports to expose through the load balancer and security group (e.g. 8000,8080)"
-	RhelAIVLLMExtraArgs      string = "vllm-extra-args"
-	RhelAIVLLMExtraArgsDesc  string = "extra vLLM arguments appended to the RHAIIS Exec line (e.g. '--enable-auto-tool-choice --tool-call-parser llama3_json --max-model-len 16384')"
+	RhelAIVLLMExtraArgs       string = "vllm-extra-args"
+	RhelAIVLLMExtraArgsDesc   string = "extra vLLM arguments appended to the RHAIIS Exec line (e.g. '--enable-auto-tool-choice --tool-call-parser llama3_json --max-model-len 16384')"
 
 	// Serverless
 	Timeout        string = "timeout"
@@ -208,12 +208,12 @@ const (
 	IZDiskSizeDesc    string = "boot volume size in GB for the IBM Z instance (10-250 for general-purpose profile)"
 	IZDiskSizeDefault int    = 250
 
-	OtelAppCode       string = "otel-app-code"
-	OtelAppCodeDesc   string = "OpenTelemetry appcode identifier (e.g. MAPT-001); when set together with --otel-auth-token, installs the otelcol-contrib filelog collector on the instance"
-	OtelAuthToken     string = "otel-auth-token"
-	OtelAuthTokenDesc string = "OpenTelemetry authentication token (UUID) used to authenticate against the OTLP endpoint"
-	OtelEndpoint      string = "otel-endpoint"
-	OtelEndpointDesc  string = "OTLP HTTP endpoint to export logs to"
+	OtelAppCode        string = "otel-app-code"
+	OtelAppCodeDesc    string = "OpenTelemetry appcode identifier (e.g. MAPT-001); when set together with --otel-auth-token, installs the otelcol-contrib filelog collector on the instance"
+	OtelAuthToken      string = "otel-auth-token"
+	OtelAuthTokenDesc  string = "OpenTelemetry authentication token (UUID) used to authenticate against the OTLP endpoint"
+	OtelEndpoint       string = "otel-endpoint"
+	OtelEndpointDesc   string = "OTLP HTTP endpoint to export logs to"
 	OtelIndex          string = "otel-index"
 	OtelIndexDesc      string = "Splunk index name for log routing (e.g. rh_linux)"
 	OtelExtraAttrs     string = "otel-extra-attrs"
@@ -229,20 +229,20 @@ const (
 	KindExtraPortMappingsDesc = "Additional port mappings for the Kind cluster. Value should be a JSON array of objects with containerPort, hostPort, and protocol properties. Example: '[{\"containerPort\": 8080, \"hostPort\": 8080, \"protocol\": \"TCP\"}]'"
 
 	// Network
-	ServiceEndpoints    = "service-endpoints"
-	VpcID               = "vpc-id"
-	VpcIDDesc           = "ID of an existing VPC to deploy the instance into. When set, airgap is not supported and spot search is restricted to AZs with subnets in that VPC."
+	ServiceEndpoints = "service-endpoints"
+	VpcID            = "vpc-id"
+	VpcIDDesc        = "ID of an existing VPC to deploy the instance into. When set, airgap is not supported and spot search is restricted to AZs with subnets in that VPC."
 
 	// Spot
-	spot                         = "spot"
+	Spot                         = "spot"
 	spotDesc                     = "if spot is set the spot prices across all regions will be checked and machine will be started on best spot option (price / eviction)"
-	spotTolerance                = "spot-eviction-tolerance"
+	SpotEvictionTolerance        = "spot-eviction-tolerance"
 	spotToleranceDesc            = "if spot is enable we can define the minimum tolerance level of eviction. Allowed value are: lowest, low, medium, high or highest"
 	spotToleranceDefault         = "lowest"
-	spotPriceIncreaseRate        = "spot-increase-rate"
+	SpotIncreaseRate             = "spot-increase-rate"
 	spotPriceIncreaseRateDesc    = "Percentage to be added on top of the current calculated spot price to increase chances to get the machine"
 	spotPriceIncreaseRateDefault = 30
-	spotExcludedHostedZones      = "spot-excluded-regions"
+	SpotExcludedRegions          = "spot-excluded-regions"
 	spotExcludedHostedZonesDesc  = "Comma-separated list of zone IDs to exclude from spot selection"
 )
 
@@ -280,20 +280,20 @@ func NetworkSubnetCIDR() *string {
 }
 
 func AddSpotFlags(fs *pflag.FlagSet) {
-	fs.Bool(spot, false, spotDesc)
-	fs.StringP(spotTolerance, "", spotToleranceDefault, spotToleranceDesc)
-	fs.IntP(spotPriceIncreaseRate, "", spotPriceIncreaseRateDefault, spotPriceIncreaseRateDesc)
-	fs.StringSliceP(spotExcludedHostedZones, "", []string{}, spotExcludedHostedZonesDesc)
+	fs.Bool(Spot, false, spotDesc)
+	fs.StringP(SpotEvictionTolerance, "", spotToleranceDefault, spotToleranceDesc)
+	fs.IntP(SpotIncreaseRate, "", spotPriceIncreaseRateDefault, spotPriceIncreaseRateDesc)
+	fs.StringSliceP(SpotExcludedRegions, "", []string{}, spotExcludedHostedZonesDesc)
 }
 
 func SpotArgs() *spotTypes.SpotArgs {
-	if viper.IsSet(spot) {
+	if viper.IsSet(Spot) {
 		sa := &spotTypes.SpotArgs{
-			Spot:                  viper.IsSet(spot),
-			IncreaseRate:          viper.GetInt(spotPriceIncreaseRate),
-			ExcludedHostingPlaces: viper.GetStringSlice(spotExcludedHostedZones),
+			Spot:                  viper.GetBool(Spot),
+			IncreaseRate:          viper.GetInt(SpotIncreaseRate),
+			ExcludedHostingPlaces: viper.GetStringSlice(SpotExcludedRegions),
 		}
-		if t, b := spotTypes.ParseTolerance(viper.GetString(spotTolerance)); b {
+		if t, b := spotTypes.ParseTolerance(viper.GetString(SpotEvictionTolerance)); b {
 			sa.Tolerance = t
 		}
 		return sa
@@ -320,8 +320,8 @@ func ComputeRequestArgs() *cr.ComputeRequestArgs {
 		MemoryGib:       viper.GetInt32(memory),
 		Arch: util.If(viper.GetString(LinuxArch) == "arm64",
 			cr.Arm64, cr.Amd64),
-		NestedVirt:       viper.GetBool(ProfileSNC) || viper.GetBool(nestedVirt),
-		ComputeSizes:     viper.GetStringSlice(computeSizes),
+		NestedVirt:      viper.GetBool(ProfileSNC) || viper.GetBool(nestedVirt),
+		ComputeSizes:    viper.GetStringSlice(computeSizes),
 		ComputeFamilies: viper.GetStringSlice(computeFamilies),
 	}
 	if viper.IsSet(diskSize) {
@@ -514,7 +514,6 @@ func AddGitLabRunnerFlags(fs *pflag.FlagSet) {
 	fs.StringP(glRunnerNoProxy, "", "", glRunnerNoProxyDesc)
 }
 
-
 // GitLabRunnerArgs builds the GitLab runner args for a target platform and arch.
 func GitLabRunnerArgs(platform *gitlab.Platform, arch *gitlab.Arch) *gitlab.GitLabRunnerArgs {
 	if viper.IsSet(glRunnerToken) {
@@ -590,4 +589,3 @@ func MACArchAsGitLabArch(arch string) *gitlab.Arch {
 	}
 	return &gitlab.Arm64
 }
-
