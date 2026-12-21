@@ -60,7 +60,7 @@ Flags:
       --spot-eviction-tolerance string  if spot is enabled we can define the minimum tolerance level of eviction. Allowed values are: lowest, low, medium, high or highest (default "lowest")
       --tags stringToString        tags to add on each resource (--tags name1=value1,name2=value2) (default [])
       --timeout string             set a timeout for the instance (e.g. 4h)
-      --version string             version for the RHELAI OS (default "3.0.0")
+      --version string             version for the RHELAI OS (default "3.5.0")
   -h, --help                       help for create
 
 Global Flags:

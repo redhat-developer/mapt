@@ -144,8 +144,8 @@ spec:
       description: Use the AWS Marketplace RHEL AI image instead of a shared AMI
       default: "false"
     - name: version
-      description: Version of RHEL AI OS (default 3.0.0)
-      default: "3.0.0"
+      description: Version of RHEL AI OS (default 3.5.0)
+      default: "3.5.0"
     - name: auto-start
       description: Automatically configure and start RHAIIS (vLLM) after provisioning.
       default: "false"

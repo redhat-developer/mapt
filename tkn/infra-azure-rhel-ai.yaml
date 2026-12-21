@@ -114,8 +114,8 @@ spec:
 
     # RHEL AI params
     - name: version
-      description: Version of RHEL AI OS (default 3.2.0)
-      default: "3.2.0"
+      description: Version of RHEL AI OS (default 3.5.0)
+      default: "3.5.0"
     - name: marketplace
       description: Use the cloud provider's marketplace RHEL AI image instead of a shared gallery or custom image
       default: "false"
