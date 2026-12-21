@@ -180,7 +180,7 @@ func (h *errorHelper) sErrAt(at pathSegments, err errors.Error, recycle bool) *R
 }
 
 func (h *errorHelper) addPointerError(res *Result, err error, ref string, fromPath string) *Result {
-	return h.addPointerErrorAt(res, nil, err, ref, fromPath)
+	return h.addPointerErrorAt(res, rootPath(), err, ref, fromPath)
 }
 
 // addPointerErrorAt provides more context on error messages reported by the
@@ -427,4 +427,16 @@ func (r *responseHelper) responseMsgVariants(
 		responseName = "response " + responseCodeAsStr
 	}
 	return responseName, responseCodeAsStr
+}
+
+// checkAt runs a check on the value located at the given path, and returns its error, if any.
+//
+// Most checks succeed, and rendering a path allocates. The check runs with an empty path first,
+// then again with the rendered path if it fails.
+func checkAt(at pathSegments, check func(path string) *errors.Validation) *errors.Validation {
+	if check("") == nil {
+		return nil
+	}
+
+	return check(at.dotted())
 }
