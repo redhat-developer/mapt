@@ -133,7 +133,7 @@ const (
 	RhelVersionDefault        string = "9.4"
 	RhelAIVersion             string = "version"
 	RhelAIVersionDesc         string = "version for the RHELAI OS"
-	RhelAIVersionDefault      string = "3.0.0"
+	RhelAIVersionDefault      string = "3.5.0"
 	RhelAIAccelerator         string = "accelerator"
 	RhelAIAccelearatorDesc    string = "accelerator type. Valid types: cuda and rocm"
 	RhelAIAccelearatorDefault string = "cuda"
