@@ -2,10 +2,14 @@ package data
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
+	"strings"
 	"text/template"
 
 	mc "github.com/redhat-developer/mapt/pkg/manager/context"
@@ -81,8 +85,56 @@ type SpotInfoResult struct {
 
 // var ErrEvictionRatesEmtpyData = fmt.Errorf("error eviction rates are returning empty")
 
+// ErrNoSpotCandidates is returned when there are no more spot options to try
+var ErrNoSpotCandidates = errors.New("no good choice was found")
+
+// SpotCandidates walks the spot options from best to worst. Checking if an option
+// is usable requires listing SKUs, so it is only done when the option is requested.
+type SpotCandidates struct {
+	ranked            []*SpotInfoResult
+	usable            func(ctx context.Context, c *SpotInfoResult) (bool, error)
+	priceIncreaseRate *int
+}
+
+// Next returns the best option not returned yet, or ErrNoSpotCandidates
+func (s *SpotCandidates) Next(ctx context.Context) (*spot.SpotResults, error) {
+	for len(s.ranked) > 0 {
+		c := s.ranked[0]
+		s.ranked = s.ranked[1:]
+		ok, err := s.usable(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		sr := &spot.SpotResults{
+			ComputeType:  []string{c.ComputeSize},
+			HostingPlace: c.Location,
+			Price:        spot.SafePrice(c.Price, s.priceIncreaseRate),
+		}
+		logging.Debugf("Spot data: %v, current price %.2f, eviction rate %s",
+			*sr, c.Price, c.EvictionRate)
+		return sr, nil
+	}
+	return nil, ErrNoSpotCandidates
+}
+
 // This function will return the best spot option
 func SpotInfo(mCtx *mc.Context, args *SpotInfoArgs) (*spot.SpotResults, error) {
+	candidates, err := GetSpotCandidates(mCtx, args)
+	if err != nil {
+		return nil, err
+	}
+	sr, err := candidates.Next(mCtx.Context())
+	if err != nil {
+		return nil, fmt.Errorf("couldn't find the best price for instance types %v: %w", args.ComputeSizes, err)
+	}
+	return sr, nil
+}
+
+// GetSpotCandidates returns the spot options matching the request, best first
+func GetSpotCandidates(mCtx *mc.Context, args *SpotInfoArgs) (*SpotCandidates, error) {
 	if args.SpotTolerance == nil {
 		args.SpotTolerance = &spot.DefaultTolerance
 	}
@@ -136,30 +188,21 @@ func SpotInfo(mCtx *mc.Context, args *SpotInfoArgs) (*spot.SpotResults, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := selectSpotChoice(
-		mCtx.Context(),
-		&spotChoiceArgs{
-			evictionRates: evictionRates,
-			spotPricings:  spotPricings,
-		})
-	if err != nil {
-		return nil, err
+	diskControllerType := ""
+	if args.ImageRef != nil {
+		diskControllerType = args.ImageRef.DiskControllerType
 	}
-	if c != nil {
-		logging.Debugf("Based on avg prices for instance types %v is az %s, current avg price is %.2f and max price is %.2f with a score of %s",
-			args.ComputeSizes, c.Location, c.Price, c.Price, c.EvictionRate)
-	} else {
-		return nil, fmt.Errorf("couldn't find the best price for instance types %v", args.ComputeSizes)
-	}
-	sr := spot.SpotResults{
-		ComputeType:  []string{c.ComputeSize},
-		HostingPlace: c.Location,
-		Price: spot.SafePrice(c.Price,
-			args.SpotPriceIncreaseRate),
-		// ChanceLevel: cl,
-	}
-	logging.Debugf("Spot data: %v", sr)
-	return &sr, nil
+	return &SpotCandidates{
+		ranked: rankSpotChoices(
+			&spotChoiceArgs{
+				evictionRates: evictionRates,
+				spotPricings:  spotPricings,
+			}),
+		usable: func(ctx context.Context, c *SpotInfoResult) (bool, error) {
+			return isSpotChoiceUsable(ctx, c, diskControllerType)
+		},
+		priceIncreaseRate: args.SpotPriceIncreaseRate,
+	}, nil
 }
 
 type evictionRateSpec struct {
@@ -423,65 +466,51 @@ type spotChoiceArgs struct {
 	spotPricings  map[string][]spotPricingResult
 }
 
-// checkBestOption will cross data from prices (starting at lower prices)
-// and cross that information with regions with best scores and also ensuring
-// ami is offered on that specific region
-//
-// # Also function take cares to transfrom from AzID to AZName
-//
-// first option matching the requirements will be returned
-func selectSpotChoice(ctx context.Context, args *spotChoiceArgs) (*SpotInfoResult, error) {
-	result := make(map[string]*SpotInfoResult)
+// rankSpotChoices crosses prices with eviction rates and returns every size and
+// location within the tolerance, ordered by price and then by eviction rate
+func rankSpotChoices(args *spotChoiceArgs) []*SpotInfoResult {
 	// Fix random error with graphql query not giving information for eviction rates
 	if len(args.evictionRates) == 0 {
-		return spotOnlyByPrices(args.spotPricings)
+		return rankOnlyByPrices(args.spotPricings)
 	}
-	// This can bexecuted async
+	var ranked []*SpotInfoResult
 	for l, pss := range args.spotPricings {
 		for _, ps := range pss {
+			// Eviction rates are given per size, and only the ones within
+			// the tolerance are listed
 			idx := slices.IndexFunc(args.evictionRates[l],
 				func(evr evictionRateResult) bool {
-					return evr.Location == ps.Location
+					return strings.EqualFold(evr.ComputeSize, ps.ComputeSize)
 				})
 			if idx != -1 {
-				result[l] = &SpotInfoResult{
-					Location:     args.evictionRates[l][idx].Location,
+				ranked = append(ranked, &SpotInfoResult{
+					Location:     l,
 					Price:        ps.Price,
 					ComputeSize:  ps.ComputeSize,
 					EvictionRate: args.evictionRates[l][idx].EvictionRate,
-				}
+				})
 			}
 		}
 	}
-	spis := utilMaps.Values(result)
-	utilSlices.SortbyFloat(spis,
-		func(s *SpotInfoResult) float64 {
-			return s.Price
-		})
-	if len(spis) == 0 {
-		return nil, fmt.Errorf("no good choice was found")
-	}
-	sirIndex := slices.IndexFunc(spis,
-		func(sir *SpotInfoResult) bool {
-			isOffered, err := IsVMSizeOfferedByLocation(ctx, sir.ComputeSize, sir.Location)
-			if err != nil {
-				logging.Error(err)
-				return false
-			}
-			return isOffered
-		})
-	if sirIndex == -1 {
-		return nil, fmt.Errorf("no good choice was found")
-	}
-	return spis[sirIndex], nil
+	slices.SortFunc(ranked, func(a, b *SpotInfoResult) int {
+		return cmp.Or(
+			cmp.Compare(a.Price, b.Price),
+			cmp.Compare(evictionRatesToInt[a.EvictionRate], evictionRatesToInt[b.EvictionRate]),
+			cmp.Compare(a.Location, b.Location),
+			cmp.Compare(a.ComputeSize, b.ComputeSize))
+	})
+	return ranked
 }
 
-// // This is a fallback function in case we need to get an option only based in price
-// // In order to add some type of distribution across the information we will 1/3 at beguining
-// // 1/3 at the end and then randomly we will pick one of the remaining
-func spotOnlyByPrices(s map[string][]spotPricingResult) (*SpotInfoResult, error) {
+// This is a fallback function in case we need to get an option only based in price.
+// It takes the cheapest size of each location, in random order to add some type of
+// distribution across the locations
+func rankOnlyByPrices(s map[string][]spotPricingResult) []*SpotInfoResult {
 	var bsp []*SpotInfoResult
 	for location, prices := range s {
+		if len(prices) == 0 {
+			continue
+		}
 		bsp = append(bsp,
 			&SpotInfoResult{
 				ComputeSize: prices[0].ComputeSize,
@@ -489,7 +518,31 @@ func spotOnlyByPrices(s map[string][]spotPricingResult) (*SpotInfoResult, error)
 				Price:       prices[0].Price,
 			})
 	}
-	return util.RandomItemFromArray(bsp), nil
+	rand.Shuffle(len(bsp), func(i, j int) { bsp[i], bsp[j] = bsp[j], bsp[i] })
+	return bsp
+}
+
+// isSpotChoiceUsable checks the size is offered on the location and, when the image
+// requires a disk controller type, that the size supports it
+func isSpotChoiceUsable(ctx context.Context, c *SpotInfoResult, diskControllerType string) (bool, error) {
+	offered, err := IsVMSizeOfferedByLocation(ctx, c.ComputeSize, c.Location)
+	if err != nil {
+		logging.Error(err)
+		return false, nil
+	}
+	if !offered || diskControllerType == "" {
+		return offered, nil
+	}
+	sizes, err := FilterComputeSizesByDiskControllerType(
+		ctx, &c.Location, []string{c.ComputeSize}, diskControllerType)
+	if err != nil {
+		return false, err
+	}
+	if len(sizes) == 0 {
+		logging.Debugf("skipping %s in %s: it does not support disk controller type %s required by the image",
+			c.ComputeSize, c.Location, diskControllerType)
+	}
+	return len(sizes) > 0, nil
 }
 
 func osType(os *string) string {

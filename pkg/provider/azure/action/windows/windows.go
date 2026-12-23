@@ -117,7 +117,7 @@ func Create(mCtxArgs *mc.ContextArgs, args *WindowsArgs) (err error) {
 		ProviderCredentials: azure.DefaultCredentials,
 		DeployFunc:          r.deployer,
 	}
-	sr, err := manager.UpStack(mCtx, cs)
+	sr, err := allocation.UpStack(mCtx, cs, r.allocationData)
 	if err != nil {
 		return err
 	}

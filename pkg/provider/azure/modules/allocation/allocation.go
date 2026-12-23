@@ -1,6 +1,8 @@
 package allocation
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
 	mc "github.com/redhat-developer/mapt/pkg/manager/context"
@@ -23,6 +25,12 @@ type AllocationResult struct {
 	Price        *float64
 	ComputeSizes []string
 	ImageRef     *data.ImageReference
+	// Remaining spot options, nil when the allocation is on demand
+	spotCandidates spotCandidates
+}
+
+type spotCandidates interface {
+	Next(ctx context.Context) (*spotTypes.SpotResults, error)
 }
 
 func Allocation(mCtx *mc.Context, args *AllocationArgs) (*AllocationResult, error) {
@@ -57,30 +65,20 @@ func Allocation(mCtx *mc.Context, args *AllocationArgs) (*AllocationResult, erro
 		if ir != nil {
 			sArgs.ImageRef = ir
 		}
-		bsc, err := data.SpotInfo(mCtx, sArgs)
+		candidates, err := data.GetSpotCandidates(mCtx, sArgs)
 		if err != nil {
 			return nil, err
 		}
-		// Filter the spot-selected sizes by disk controller type compatibility.
-		if diskControllerType != "" {
-			spotLocation := bsc.HostingPlace
-			bsc.ComputeType, err = data.FilterComputeSizesByDiskControllerType(
-				mCtx.Context(), &spotLocation, bsc.ComputeType, diskControllerType)
-			if err != nil {
-				return nil, err
-			}
-			if len(bsc.ComputeType) == 0 {
+		ar, err := nextSpotAllocation(mCtx.Context(), candidates, ir)
+		if errors.Is(err, data.ErrNoSpotCandidates) {
+			if diskControllerType != "" {
 				return nil, fmt.Errorf(
-					"spot compute sizes in location %q do not support disk controller type %q required by the selected image",
-					bsc.HostingPlace, diskControllerType)
+					"no spot option for compute sizes %v with disk controller type %q required by the selected image: %w",
+					computeSizes, diskControllerType, err)
 			}
+			return nil, fmt.Errorf("no spot option for compute sizes %v: %w", computeSizes, err)
 		}
-		return &AllocationResult{
-			ImageRef:     ir,
-			Location:     &bsc.HostingPlace,
-			Price:        &bsc.Price,
-			ComputeSizes: bsc.ComputeType,
-		}, nil
+		return ar, err
 
 	} else {
 		location := args.Location
@@ -112,6 +110,21 @@ func Allocation(mCtx *mc.Context, args *AllocationArgs) (*AllocationResult, erro
 			ComputeSizes: supportedComputeSizes,
 		}, nil
 	}
+}
+
+// nextSpotAllocation returns the allocation for the best spot option not used yet
+func nextSpotAllocation(ctx context.Context, candidates spotCandidates, ir *data.ImageReference) (*AllocationResult, error) {
+	sr, err := candidates.Next(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &AllocationResult{
+		ImageRef:       ir,
+		Location:       &sr.HostingPlace,
+		Price:          &sr.Price,
+		ComputeSizes:   sr.ComputeType,
+		spotCandidates: candidates,
+	}, nil
 }
 
 // resolveImageRef returns a copy of the image reference, optionally enriched with the
