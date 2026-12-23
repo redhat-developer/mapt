@@ -31,6 +31,7 @@ func TestDestroyPhasePreservesState(t *testing.T) {
 		{"final", DestroyOptions{}, false, true},
 		{"targeted", DestroyOptions{Targets: []string{"cluster"}, TargetDependents: true, ContinueOnError: true}, false, false},
 		{"targeted-no-dependents", DestroyOptions{Targets: []string{"kubernetes:**"}}, false, false},
+		{"keep-stack", DestroyOptions{KeepStack: true}, false, false},
 		{"failed", DestroyOptions{}, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

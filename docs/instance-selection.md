@@ -15,6 +15,12 @@ values to create a machine.
 
 An IBM Cloud VPC virtual server instance cannot supply the KVM device to the guest. For the `ibmcloud openshift-snc` target, `--nested-virt` selects a bare metal profile. See the [IBM Cloud SNC docs](ibmcloud/openshift-snc.md#bare-metal-servers-and-nested-virtualization).
 
+## Spot capacity on Azure
+
+With `--spot`, the RHEL, RHEL AI, Fedora, Ubuntu, Windows and Kind targets on Azure rank the matching sizes across locations by price, within the eviction tolerance. If Azure has no capacity for the best option, or its spot price went over the max price, `mapt` destroys what was created and tries the next option, up to 5 in total. Each skipped option is logged as a warning.
+
+This only happens on a new stack. If the stack already exists, only the best option is tried and nothing is destroyed. AKS also tries a single option.
+
 ## Creating a fedora VM on AWS with user provided specs
 
 As an example we can use the `--cpus`, `--arch` and `--memory` flags with the `mapt aws fedora create` command to create an arm machine with 8 cpus and 64GB of RAM:
