@@ -46,6 +46,8 @@ podman run -d --name mapt-fedora \
 
 Connection details land at `${PWD}/host`, `${PWD}/username`, and `${PWD}/id_rsa`. Destroy with the same flags, swapping `create` for `destroy`.
 
+> **Note:** If the mounted workspace is not writable by the container user on your storage setup, add `--user 0` to the `podman run` or `docker run` command to run the container as root and avoid file-mapping issues.
+
 ---
 
 ## What can you provision?
