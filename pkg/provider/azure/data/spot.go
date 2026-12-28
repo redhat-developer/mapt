@@ -503,23 +503,29 @@ func rankSpotChoices(args *spotChoiceArgs) []*SpotInfoResult {
 }
 
 // This is a fallback function in case we need to get an option only based in price.
-// It takes the cheapest size of each location, in random order to add some type of
-// distribution across the locations
+// The cheapest size of each location goes first, then the second cheapest of each, and
+// so on. Each group is in random order to add some type of distribution across the
+// locations. Prices are expected to be ordered.
 func rankOnlyByPrices(s map[string][]spotPricingResult) []*SpotInfoResult {
-	var bsp []*SpotInfoResult
-	for location, prices := range s {
-		if len(prices) == 0 {
-			continue
+	var ranked []*SpotInfoResult
+	for i := 0; ; i++ {
+		var group []*SpotInfoResult
+		for location, prices := range s {
+			if i < len(prices) {
+				group = append(group,
+					&SpotInfoResult{
+						ComputeSize: prices[i].ComputeSize,
+						Location:    location,
+						Price:       prices[i].Price,
+					})
+			}
 		}
-		bsp = append(bsp,
-			&SpotInfoResult{
-				ComputeSize: prices[0].ComputeSize,
-				Location:    location,
-				Price:       prices[0].Price,
-			})
+		if len(group) == 0 {
+			return ranked
+		}
+		rand.Shuffle(len(group), func(i, j int) { group[i], group[j] = group[j], group[i] })
+		ranked = append(ranked, group...)
 	}
-	rand.Shuffle(len(bsp), func(i, j int) { bsp[i], bsp[j] = bsp[j], bsp[i] })
-	return bsp
 }
 
 // isSpotChoiceUsable checks the size is offered on the location and, when the image

@@ -59,8 +59,9 @@ func TestRankSpotChoicesWithoutEvictionRates(t *testing.T) {
 		},
 	})
 	got := rankedNames(ranked)
-	slices.Sort(got)
-	if want := []string{"big@westus", "small@eastus"}; !slices.Equal(got, want) {
+	// The cheapest sizes of both locations go first, in random order
+	slices.Sort(got[:2])
+	if want := []string{"big@westus", "small@eastus", "big@eastus"}; !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
