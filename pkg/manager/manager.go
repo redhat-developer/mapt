@@ -106,6 +106,9 @@ type DestroyOptions struct {
 	// Background returns the destroy error unwrapped, as the caller runs the
 	// destroy in a routine and reports the error itself.
 	Background bool
+	// KeepStack destroys the resources but retains the empty stack, so it can
+	// be deployed again.
+	KeepStack bool
 }
 
 // SelectStackForDestroy opens existing state without refreshing providers or
@@ -177,7 +180,7 @@ func destroyPhase(ctx context.Context, stack stackDestroyer, remove func(context
 		}
 		return fmt.Errorf("failed to destroy stack resources: %w", err)
 	}
-	if len(options.Targets) > 0 {
+	if len(options.Targets) > 0 || options.KeepStack {
 		return nil
 	}
 	if err := remove(ctx); err != nil {
@@ -198,6 +201,15 @@ func CheckStack(mCtx *mc.Context, target Stack) (*auto.Stack, error) {
 		return nil, err
 	}
 	return &stack, err
+}
+
+// StackExists reports whether the stack is already on the backend
+func StackExists(mCtx *mc.Context, target Stack) (bool, error) {
+	_, err := CheckStack(mCtx, target)
+	if auto.IsSelectStack404Error(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func GetOutputs(mCtx *mc.Context, stack *auto.Stack) (auto.OutputMap, error) {

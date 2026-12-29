@@ -87,7 +87,7 @@ func Create(mCtxArgs *mc.ContextArgs, args *utilKind.KindArgs) (*utilKind.KindRe
 		ProviderCredentials: azure.DefaultCredentials,
 		DeployFunc:          r.deployer,
 	}
-	sr, err := manager.UpStack(r.mCtx, cs)
+	sr, err := allocation.UpStack(r.mCtx, cs, r.allocationData)
 	if err != nil {
 		return nil, fmt.Errorf("stack creation failed: %w", err)
 	}

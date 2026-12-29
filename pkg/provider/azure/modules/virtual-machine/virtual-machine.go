@@ -158,7 +158,9 @@ func convertImageRef(mCtx *mc.Context, i *data.ImageReference, location string) 
 	if err != nil {
 		return nil, err
 	}
-	if i.Plan != nil && finalSku != i.Sku {
+	// Always set it, the image may come from an attempt on another location
+	// with a different SKU
+	if i.Plan != nil {
 		i.Plan.Name = finalSku
 	}
 	return &compute.ImageReferenceArgs{
